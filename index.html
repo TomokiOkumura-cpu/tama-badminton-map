@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>バドミントン施設マップ 多摩</title>
+<meta name="description" content="多摩地区でバドミントンができる公共の体育館を、個人開放の日時・料金・場所から探せる地図。">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-star-on" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check-on" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 7h12M8 12h12M8 17h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4.5" cy="7" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="17" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4L3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <header class="top" id="top">
+    <div class="brand">
+      <div class="brand-text">
+        <h1>バドミントン施設マップ</h1>
+        <p class="brand-sub" id="brandSub">多摩地区の公共の体育館</p>
+      </div>
+      <button class="icon-btn" id="openMe" type="button" aria-label="自分の記録">
+        <svg><use href="#i-user"/></svg><span class="icon-btn-label">記録</span>
+      </button>
+    </div>
+
+    <div class="search">
+      <svg class="search-icon" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="施設名・市・駅名で探す" aria-label="施設名・市・駅名で探す">
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="探し方">
+      <button class="tab" role="tab" id="tabSessions" data-view="sessions" aria-selected="true" type="button">日程</button>
+      <button class="tab" role="tab" id="tabFacilities" data-view="facilities" aria-selected="false" type="button">施設</button>
+    </div>
+
+    <div class="strip-wrap" id="stripWrap">
+      <div class="strip" id="strip" role="listbox" aria-label="日付"></div>
+    </div>
+
+    <div class="chips" id="chips">
+      <div class="seg" role="group" aria-label="時間帯">
+        <button class="chip" data-band="am" type="button" aria-pressed="false">午前</button>
+        <button class="chip" data-band="pm" type="button" aria-pressed="false">午後</button>
+        <button class="chip" data-band="night" type="button" aria-pressed="false">夜</button>
+      </div>
+      <button class="chip" data-toggle="walkIn" type="button" aria-pressed="false">事前予約なし</button>
+      <button class="chip" data-toggle="nearStation" type="button" aria-pressed="false">駅から10分以内</button>
+      <button class="chip" data-toggle="parking" type="button" aria-pressed="false">駐車場</button>
+      <button class="chip chip-more" id="openFilters" type="button">
+        <svg aria-hidden="true"><use href="#i-sliders"/></svg>絞り込み<span class="chip-count" id="filterCount" hidden></span>
+      </button>
+    </div>
+  </header>
+
+  <section class="sheet" id="sheet" aria-label="検索結果">
+    <div class="sheet-handle" id="sheetHandle" role="button" tabindex="0" aria-label="一覧の大きさを切り替える">
+      <span class="grip" aria-hidden="true"></span>
+    </div>
+    <div class="list-head">
+      <div class="list-title" id="listTitle" tabindex="-1" aria-live="polite"></div>
+      <label class="sort">
+        <span class="visually-hidden">並べ方</span>
+        <select id="sort"></select>
+      </label>
+    </div>
+    <div class="list" id="list"></div>
+    <footer class="foot" id="foot"></footer>
+    <button class="to-map" id="toMap" type="button"><svg aria-hidden="true"><use href="#i-map"/></svg><span>地図</span></button>
+  </section>
+
+  <main class="mapwrap" id="mapwrap">
+    <div id="map" aria-label="地図"></div>
+    <div class="map-tools">
+      <button class="map-btn" id="locate" type="button" aria-label="現在地から近い順にする">
+        <svg aria-hidden="true"><use href="#i-locate"/></svg><span>現在地</span>
+      </button>
+    </div>
+    <div class="map-note" id="mapNote" hidden></div>
+    <button class="to-list" id="toList" type="button"><svg aria-hidden="true"><use href="#i-list"/></svg><span>一覧</span></button>
+  </main>
+
+  <section class="page" id="detail" hidden aria-label="施設の詳細"></section>
+  <section class="page" id="me" hidden aria-label="自分の記録"></section>
+</div>
+
+<dialog class="dlg" id="dlgFilters" aria-labelledby="dlgFiltersTitle">
+  <form method="dialog" class="dlg-body" id="filtersForm">
+    <div class="dlg-head">
+      <h2 id="dlgFiltersTitle">絞り込み</h2>
+      <button class="icon-only" value="cancel" aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <fieldset>
+      <legend>市町村</legend>
+      <div class="checks" id="cityChecks"></div>
+    </fieldset>
+    <fieldset>
+      <legend>個人開放の料金（大人1回）</legend>
+      <div class="radios" id="feeRadios"></div>
+    </fieldset>
+    <fieldset>
+      <legend>バドミントンのコート</legend>
+      <div class="radios" id="courtRadios"></div>
+    </fieldset>
+    <fieldset>
+      <legend>施設</legend>
+      <label class="check"><input type="checkbox" name="openOnly"> 個人開放のある施設だけ</label>
+    </fieldset>
+    <div class="dlg-actions">
+      <button type="button" class="btn ghost" id="clearFilters">すべて解除</button>
+      <button type="submit" class="btn primary" value="apply">この条件で探す</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="dlgLog" aria-labelledby="dlgLogTitle">
+  <form class="dlg-body" id="logForm">
+    <div class="dlg-head">
+      <h2 id="dlgLogTitle">練習を記録</h2>
+      <button class="icon-only" type="button" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="dlg-fac" id="logFacility"></p>
+    <div class="row2">
+      <label class="field">日付<input type="date" name="date" required></label>
+      <label class="field">開始<input type="time" name="start" step="300"></label>
+      <label class="field">終了<input type="time" name="end" step="300"></label>
+    </div>
+    <label class="field">メモ<textarea name="memo" rows="3" maxlength="400" placeholder="一緒に打った人、練習した内容など"></textarea></label>
+    <p class="hint">記録はこの端末のブラウザにだけ保存されます。</p>
+    <div class="dlg-actions">
+      <button type="button" class="btn ghost" data-close>やめる</button>
+      <button type="submit" class="btn primary">記録する</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="dlgReport" aria-labelledby="dlgReportTitle">
+  <form class="dlg-body" id="reportForm">
+    <div class="dlg-head">
+      <h2 id="dlgReportTitle">情報の修正を送る</h2>
+      <button class="icon-only" type="button" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="dlg-fac" id="reportFacility"></p>
+    <label class="field">直すところ
+      <select name="item">
+        <option>個人開放の曜日・時間</option>
+        <option>料金</option>
+        <option>参加のしかた・持ち物</option>
+        <option>団体での借り方</option>
+        <option>住所・アクセス・駐車場</option>
+        <option>施設が無くなった・休館中</option>
+        <option>その他</option>
+      </select>
+    </label>
+    <label class="field">正しい内容<textarea name="body" rows="4" maxlength="800" required></textarea></label>
+    <label class="field">根拠のページ（分かれば）<input type="url" name="url" placeholder="https://"></label>
+    <div class="report-out" id="reportOut" hidden>
+      <p class="hint" id="reportHint"></p>
+      <textarea id="reportText" rows="7" readonly></textarea>
+    </div>
+    <div class="dlg-actions">
+      <button type="button" class="btn ghost" data-close>閉じる</button>
+      <button type="submit" class="btn primary" id="reportSubmit">文面を作る</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="dlgAbout" aria-labelledby="dlgAboutTitle">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h2 id="dlgAboutTitle">このサイトについて</h2>
+      <button class="icon-only" type="button" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="about" id="aboutBody"></div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<noscript><p class="noscript">このサイトは JavaScript を使います。</p></noscript>
+
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="js/config.js"></script>
+<script src="js/data.js"></script>
+<script src="js/schedule.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
