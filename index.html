@@ -7,8 +7,11 @@
 <meta name="description" content="多摩地区でバドミントンができる公共の体育館を、個人開放の日時・料金・場所から探せる地図。">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-title" content="多摩バドマップ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=4f9b1137">
+<link rel="stylesheet" href="css/app.css?v=65c2911a">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -20,6 +23,7 @@
   <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-check-on" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M8 10H4v11h16V10h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -32,6 +36,7 @@
 
 <div class="app" id="app">
   <header class="top" id="top">
+    <a class="line-external" id="lineExternal" hidden>Safari で開く</a>
     <div class="brand">
       <div class="brand-text">
         <h1>バドミントン施設マップ</h1>
@@ -77,6 +82,7 @@
     </div>
     <div class="list-head">
       <div class="list-title" id="listTitle" tabindex="-1" aria-live="polite"></div>
+      <button type="button" class="home-choice" id="homeChoice" aria-haspopup="dialog">お住まい</button>
       <label class="sort">
         <span class="visually-hidden">並べ方</span>
         <select id="sort"></select>
@@ -123,6 +129,8 @@
     </fieldset>
     <fieldset>
       <legend>施設</legend>
+      <label class="check"><input type="checkbox" name="excludePairs" aria-describedby="excludePairsHint"> 「2人以上で利用」の施設を除く</label>
+      <p class="hint" id="excludePairsHint">1人で参加できるかの記載がない施設は、除かずに残します。</p>
       <label class="check"><input type="checkbox" name="openOnly"> 個人開放のある施設だけ</label>
       <label class="check"><input type="checkbox" name="bookOnly"> 団体で予約して借りられる施設だけ</label>
       <label class="check"><input type="checkbox" name="acOnly"> 冷暖房のある施設だけ（室によるものを含む）</label>
@@ -131,6 +139,15 @@
       <button type="button" class="btn ghost" id="clearFilters">すべて解除</button>
       <button type="submit" class="btn primary" value="apply">この条件で探す</button>
     </div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="dlgHome" aria-labelledby="dlgHomeTitle">
+  <form method="dialog" class="dlg-body" id="homeForm">
+    <div class="dlg-head"><h2 id="dlgHomeTitle">住んでいる市町村</h2><button class="icon-only" value="cancel" aria-label="閉じる"><svg><use href="#i-close"/></svg></button></div>
+    <label class="field">市町村<select id="homeSelect" name="home"></select></label>
+    <p class="hint">市内・市外で料金が違う施設は、ここで選んだ市町村の料金で比べます。選ばないときは市外の料金です。</p>
+    <div class="dlg-actions"><button class="btn primary" value="apply">保存する</button></div>
   </form>
 </dialog>
 
@@ -186,6 +203,15 @@
   </form>
 </dialog>
 
+<dialog class="dlg" id="dlgShare" aria-labelledby="dlgShareTitle">
+  <div class="dlg-body">
+    <div class="dlg-head"><h2 id="dlgShareTitle">友だちに送る</h2><button type="button" class="icon-only" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button></div>
+    <label class="field">文とリンク<textarea id="shareText" rows="8" readonly></textarea></label>
+    <p class="hint" id="shareStatus" role="status"></p>
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-close>閉じる</button><button type="button" class="btn primary" id="copyShare">コピーする</button></div>
+  </div>
+</dialog>
+
 <dialog class="dlg" id="dlgAbout" aria-labelledby="dlgAboutTitle">
   <div class="dlg-body">
     <div class="dlg-head">
@@ -201,10 +227,11 @@
 <noscript><p class="noscript">このサイトは JavaScript を使います。</p></noscript>
 
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
-<script src="js/config.js?v=671d94c2"></script>
+<script src="js/config.js?v=5be2003a"></script>
 <script src="js/data.js?v=7063e24f"></script>
 <script src="js/schedule.js?v=f47092c2"></script>
-<script src="js/store.js?v=c1ef3a07"></script>
-<script src="js/app.js?v=a48eced2"></script>
+<script src="js/store.js?v=c7843615"></script>
+<script src="js/routes.js?v=d25251a3"></script>
+<script src="js/app.js?v=9c3d5261"></script>
 </body>
 </html>

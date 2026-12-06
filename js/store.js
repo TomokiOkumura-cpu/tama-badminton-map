@@ -83,6 +83,10 @@
       var m = load();
       Object.keys(d.want || {}).forEach(function (k) { m.want[k] = d.want[k]; });
       Object.keys(d.went || {}).forEach(function (k) { m.went[k] = d.went[k]; });
+      // 今の端末で選んだ設定は残し、まだ無い設定だけ控えから戻す。
+      Object.keys(d.prefs || {}).forEach(function (k) {
+        if (!Object.prototype.hasOwnProperty.call(m.prefs, k) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') m.prefs[k] = d.prefs[k];
+      });
       var have = {};
       m.logs.forEach(function (l) { have[l.id] = true; });
       (d.logs || []).forEach(function (l) { if (l && l.id && !have[l.id] && l.facilityId && l.date) m.logs.push(l); });

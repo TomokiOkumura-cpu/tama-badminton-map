@@ -7,6 +7,7 @@
 
   var S = window.BMSchedule;
   var ME = window.BMStore;
+  var R = window.BMRoutes;
   var CFG = window.BM_CONFIG || {};
   var DATA = window.BM_DATA || { facilities: [], meta: {} };
   var FAC = DATA.facilities || [];
@@ -94,23 +95,38 @@
     if (plain.length) return plain[0];
     return list[0];
   }
-  function feeText(f, long, x) {
-    var list = adultFees(f, x);
-    if (!list.length) return null;
+  function feeParts(f, long, x) {
     var mine = myFee(f, x);
+    if (!mine) return null;
+    var list = adultFees(f, x);
     var local = list.filter(function (y) { return y.area === '市内'; })[0];
     var outer = list.filter(function (y) { return y.area === '市外'; })[0];
     var cond = f.openPlay && f.openPlay.localNote ? '・条件あり' : '';
-    var t;
+    var detail = '';
     if (local && outer && local.yen !== outer.yen) {
-      // 市内・市外の両方の額を出す（在勤・在学や証明の有無は聞いていないので、片方に決めつけない）
-      if (state.home && mine === outer) t = yen(outer.yen) + '（市外。市内' + yen(local.yen) + cond + '）';
-      else t = yen(local.yen) + '（市内' + cond + '。市外' + yen(outer.yen) + '）';
-    } else {
-      t = yen(mine.yen);
+      var other = mine === local ? outer : local;
+      detail = '（' + (mine.area || '') + (mine === local ? cond : '') + '。' + other.area + yen(other.yen) + (other === local ? cond : '') + '）';
     }
-    var per = mine.per ? (long ? ' / ' : '・') + mine.per : '';
-    return '大人' + t + per;
+    return { main: '大人' + yen(mine.yen), detail: detail, per: mine.per ? (long ? ' / ' : '・') + mine.per : '' };
+  }
+  function feeText(f, long, x) {
+    var p = feeParts(f, long, x);
+    return p ? p.main + p.detail + p.per : null;
+  }
+  function feeHtml(f, long, x) {
+    var p = feeParts(f, long, x);
+    return p ? '<strong class="fee-main">' + esc(p.main) + '</strong><small class="fee-detail">' + esc(p.detail + p.per) + '</small>' : '<span class="unk">料金は未確認</span>';
+  }
+  function soloText(f, detailed) {
+    var op = f.openPlay || {};
+    if (op.solo === 'yes') return '1人で参加できる';
+    if (op.solo === 'no') return '2人以上で利用';
+    return detailed ? '公式の記載なし' : '';
+  }
+  function rowFacts(f, x) {
+    var fee = feeText(f, false, x), solo = (f.openPlay || {}).status === 'yes' ? soloText(f) : '';
+    return (fee ? '<p class="row-fee">' + feeHtml(f, false, x) + '</p>' : '') +
+      (solo ? '<p class="row-solo">' + esc(solo) + '</p>' : '');
   }
 
   // ---------- 状態 ----------
@@ -128,6 +144,7 @@
     openOnly: false,
     bookOnly: false,
     acOnly: false,
+    excludePairs: false,
     includeUnknown: false,
     home: ME.getPref('home') || '',
     sort: 'time',
@@ -157,6 +174,7 @@
     var cs = citySelected();
     if (cs.length && cs.indexOf(f.operatorCity) < 0 && cs.indexOf(f.addressCity) < 0) return 'no';
     if (state.openOnly && !(f.openPlay && f.openPlay.status === 'yes')) return 'no';
+    if (state.excludePairs && f.openPlay && f.openPlay.solo === 'no') return 'no';
     var res = [];
     function tri(v) { return v === true ? true : v === false ? false : null; }
     if (state.toggles.walkIn) res.push(tri(f.openPlay ? f.openPlay.noReservation : null));
@@ -189,6 +207,7 @@
     if (state.openOnly) n++;
     if (state.bookOnly) n++;
     if (state.acOnly) n++;
+    if (state.excludePairs) n++;
     if (state.includeUnknown) n++;
     return n;
   }
@@ -271,7 +290,7 @@
 
   function statusTag(x) {
     if (x.status === 'confirmed') return '<span class="tag strong">予定表で確認</span>';
-    return '<span class="tag">原則の日程</span>';
+    return '<span class="schedule-note">原則の日程</span>';
   }
   function timingBadge(t) {
     if (t === 'live') return '<span class="badge live">開催中</span>';
@@ -285,7 +304,6 @@
     if (op.noReservation === true) out.push('<span class="tag">事前予約なし</span>');
     else if (op.noReservation === false) out.push('<span class="tag">予約が必要</span>');
     if (op.ticket) out.push('<span class="tag">整理券・抽選あり</span>');
-    if (op.solo === 'no') out.push('<span class="tag">2人以上で利用</span>');
     if (op.eligibility) out.push('<span class="tag">利用条件あり</span>');
     return out.join('');
   }
@@ -344,25 +362,23 @@
   function sessionRow(i) {
     var f = i.f, x = i.x;
     var tags = [];
-    var fee = feeText(f, false, x);
-    if (fee) tags.push('<span class="tag">' + esc(fee) + '</span>');
     if (x.uncertain) tags.push('<span class="tag strong">実施を確認</span>');
     else tags.push(alertTag(f, i.date));
     if (x.lastEntry) tags.push('<span class="tag">受付 ' + esc(x.lastEntry) + 'まで</span>');
     tags.push(entryTags(f));
     if (x.room) tags.push('<span class="tag">' + esc(x.room) + '</span>');
-    tags.push(statusTag(x));
+    if (x.status === 'confirmed') tags.push(statusTag(x));
     if (x.changed) tags.push('<span class="tag strong">変更あり</span>');
     if (x.holidayUnknown) tags.push('<span class="tag">祝日の開放は未確認</span>');
     var time = x.anytime
-      ? '<span class="row-time any"><b>随時</b><span>' + esc(x.start) + '〜' + esc(x.end) + '</span></span>'
-      : '<span class="row-time"><b>' + esc(x.start) + '</b><span>〜' + esc(x.end) + '</span></span>';
+      ? '<span class="row-time any"><b>随時</b><span>' + esc(x.start) + '〜' + esc(x.end) + '</span>'
+      : '<span class="row-time"><b>' + esc(x.start) + '</b><span>〜' + esc(x.end) + '</span>';
     var closedEntry = S.entryClosed(x, i.date, now) && S.toMin(x.end) > now.minutes;
     var badge = closedEntry ? '<span class="badge done">受付終了</span>' : x.anytime && i.t !== 'past' ? '' : timingBadge(i.t);
     return '<button type="button" class="row' + (i.t === 'past' ? ' past' : '') + (state.sel === f.id ? ' sel' : '') + '" data-id="' + esc(f.id) + '" data-key="' + esc(rowKey(i)) + '" data-open="' + esc(f.id) + '">' +
-      time +
-      '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3><p class="meta">' + metaLine(f) + '</p><span class="tags">' + tags.join('') + '</span></span>' +
-      '<span class="row-state">' + badge + marks(f) + '</span></button>';
+      time + badge + (x.status === 'confirmed' ? '' : statusTag(x)) + '</span>' +
+      '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f, x) + '<p class="meta">' + metaLine(f) + '</p><span class="tags">' + tags.join('') + '</span></span>' +
+      '<span class="row-state">' + marks(f) + '</span></button>';
   }
 
   function emptySessions() {
@@ -426,7 +442,7 @@
 
   function renderFacilities() {
     var res = facilityItems();
-    $('listTitle').innerHTML = '施設 <b class="num">' + res.list.length + '</b>件';
+    $('listTitle').innerHTML = '<span class="lt-count">施設 <b class="num">' + res.list.length + '</b>件</span>';
     var h = '';
     if (!res.list.length) {
       h = '<div class="empty"><p>条件に合う施設はありません。</p><div class="btns">' +
@@ -435,16 +451,14 @@
     res.list.forEach(function (it) {
       var f = it.f;
       var tags = [];
-      var fee = feeText(f);
       // 今は貸していない施設（工事で休館など）は、一覧でもいちばん前に出す
       if (bookPaused(f)) tags.push('<span class="tag">団体の貸切は休止中</span>');
-      if (fee) tags.push('<span class="tag">' + esc(fee) + '</span>');
       if (f.courtsMax) tags.push('<span class="tag">最大' + f.courtsMax + '面</span>');
       if (f.parking && f.parking.available === true) tags.push('<span class="tag">駐車場あり</span>');
       if (isBasic(f) && f.kind) tags.push('<span class="tag">' + esc(f.kind) + '</span>');
       tags.push(entryTags(f));
       h += '<button type="button" class="row fcard' + (state.sel === f.id ? ' sel' : '') + '" data-id="' + esc(f.id) + '" data-key="f|' + esc(f.id) + '" data-open="' + esc(f.id) + '">' +
-        '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3><p class="meta">' + metaLine(f) + '</p>' +
+        '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f) + '<p class="meta">' + metaLine(f) + '</p>' +
         openPlayLine(f, it.next) + '<span class="tags">' + tags.join('') + '</span></span>' +
         '<span class="row-state">' + marks(f) + '</span></button>';
     });
@@ -460,8 +474,7 @@
       : [['next', '次の開放順'], ['distance', '近い順'], ['fee', '安い順'], ['courts', '面数が多い順'], ['city', '市町村順']];
     var sel = $('sort');
     sel.innerHTML = o.map(function (x) {
-      var dis = x[0] === 'distance' && !state.origin;
-      return '<option value="' + x[0] + '"' + (dis ? ' disabled' : '') + '>' + x[1] + (dis ? '（現在地を使うと選べます）' : '') + '</option>';
+      return '<option value="' + x[0] + '">' + x[1] + '</option>';
     }).join('');
     if (!o.some(function (x) { return x[0] === state.sort; }) || (state.sort === 'distance' && !state.origin)) {
       state.sort = state.view === 'sessions' ? 'time' : 'next';
@@ -503,6 +516,9 @@
     $('filterCount').hidden = !n;
     $('filterCount').textContent = n;
     sortOptions();
+    $('homeChoice').textContent = state.home ? (state.home === 'tama-out' ? '多摩地区外' : state.home) : 'お住まい';
+    $('homeChoice').classList.toggle('on', !!state.home);
+    $('homeChoice').setAttribute('aria-label', '住んでいる市町村: ' + (state.home ? (state.home === 'tama-out' ? '多摩地区の外' : state.home) : '未選択'));
     if (state.view === 'sessions') { renderStrip(); lastItems = renderSessions(); }
     else { lastItems = renderFacilities(); }
     renderFoot();
@@ -514,7 +530,7 @@
     var cities = {};
     FAC.forEach(function (f) { if (f.operatorCity) cities[f.operatorCity] = 1; });
     var checked = META.checked ? jpRange(META.checked, META.checkedTo) : '';
-    var html = '<span>掲載 ' + FAC.length + '施設（' + Object.keys(cities).length + '市町村）' + (checked ? ' · ' + esc(checked) + 'に公式ページで確認' : '') + '</span>' +
+    var html = '<span class="solo-note">1人参加の表示がない施設は、公式に記載がありません。</span><span>掲載 ' + FAC.length + '施設（' + Object.keys(cities).length + '市町村）' + (checked ? ' · ' + esc(checked) + 'に公式ページで確認' : '') + '</span>' +
       '<button type="button" data-about>このサイトについて</button>';
     $('foot').innerHTML = html;
     // 電話では一覧の最後に置く（下に固定すると一覧が狭くなる）
@@ -740,10 +756,16 @@
   }
 
   // ---------- 現在地 ----------
+  var locating = false;
   function locate(quiet) {
-    if (!navigator.geolocation) { if (!quiet) note('この端末では現在地を使えません。多摩地区の全体を表示しています。'); return; }
+    if (locating) return;
+    if (!navigator.geolocation) { sortOptions(); if (!quiet) toast('この端末では現在地を使えません'); return; }
+    locating = true;
+    $('sort').disabled = true;
     $('locate').disabled = true;
     navigator.geolocation.getCurrentPosition(function (pos) {
+      locating = false;
+      $('sort').disabled = false;
       $('locate').disabled = false;
       state.origin = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       $('locate').classList.add('on');
@@ -760,9 +782,12 @@
       render();
       if (!quiet) toast('現在地から近い順に並べました（距離は直線）');
     }, function () {
+      sortOptions();
+      locating = false;
+      $('sort').disabled = false;
       $('locate').disabled = false;
       if (!quiet) {
-        note('現在地を使えませんでした。多摩地区の全体を表示しています。市町村や駅名で探せます。');
+        toast('現在地を使えませんでした。並べ方を戻しました');
         fitAll(true);
       }
     }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
@@ -867,15 +892,13 @@
     var closedEntry = S.entryClosed(x, d, now) && S.toMin(x.end) > now.minutes;
     var badge = closedEntry ? '<span class="badge done">受付終了</span>' : x.anytime && t !== 'past' ? '' : timingBadge(t);
     var tags = [];
-    var fee = show.fee ? feeText(f, false, x) : null;
-    if (fee) tags.push('<span class="tag">' + esc(fee) + '</span>');
     if (x.uncertain) tags.push('<span class="tag strong">実施を確認</span>');
     if (x.lastEntry) tags.push('<span class="tag">受付 ' + esc(x.lastEntry) + 'まで</span>');
     tags.push(statusTag(x));
     if (x.changed) tags.push('<span class="tag strong">変更あり</span>');
     if (x.holidayUnknown) tags.push('<span class="tag">祝日の開放は未確認</span>');
     return '<li' + (t === 'past' ? ' class="past"' : '') + '><span class="s-time">' + esc(x.start + '〜' + x.end) + '</span>' +
-      '<span class="s-main">' + (x.anytime ? '<b>時間内はいつでも</b>' : '') + (show.room && x.room ? '<span>' + esc(x.room) + '</span>' : '') +
+      '<span class="s-main">' + (show.fee ? '<span class="slot-fee">' + feeHtml(f, false, x) + '</span>' : '') + (x.anytime ? '<b>時間内はいつでも</b>' : '') + (show.room && x.room ? '<span>' + esc(x.room) + '</span>' : '') +
       '<span class="tags">' + tags.join('') + '</span></span><span class="s-state">' + badge + '</span></li>';
   }
   function nextOpenDay(f, d) {
@@ -888,7 +911,7 @@
   }
 
   // 選んだ日の個人開放。詳細の先頭に出す
-  function dayBlockHtml(f, d) {
+  function dayTimesHtml(f, d) {
     var op = f.openPlay || {};
     var info = S.dayInfo(f, d);
     var h = '<h2 id="dDayHead" tabindex="-1">' + esc((rel(d) ? rel(d) + ' ' : '') + longDate(d)) +
@@ -906,7 +929,7 @@
       var room0 = info.sessions[0].room || '', fee0 = feeText(f, false, info.sessions[0]);
       var sameRoom = many && !!room0 && info.sessions.every(function (x) { return (x.room || '') === room0; });
       var sameFee = many && !!fee0 && info.sessions.every(function (x) { return feeText(f, false, x) === fee0; });
-      if (sameRoom || sameFee) h += '<p class="day-sub">' + esc([sameRoom ? room0 : '', sameFee ? fee0 : ''].filter(Boolean).join('・')) + '</p>';
+      if (sameRoom || sameFee) h += '<p class="day-sub">' + (sameRoom ? esc(room0) : '') + (sameRoom && sameFee ? '・' : '') + (sameFee ? feeHtml(f, false, info.sessions[0]) : '') + '</p>';
       h += '<ul class="slots">' + info.sessions.map(function (x) { return slotHtml(f, x, d, { room: !sameRoom, fee: !sameFee }); }).join('') + '</ul>';
       var unsure = uniq(info.sessions.map(function (x) { return x.uncertain; }));
       if (unsure.length) h += '<div class="alert" role="note"><b>行く前に確かめてください</b>' + unsure.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') + '</div>';
@@ -922,11 +945,10 @@
       if (why.length) h += '<p class="day-note">' + why.map(esc).join('<br>') + '</p>';
     }
     if (!info.sessions.length) {
-      var msg = '', cal = calendarLink(f, d);
+      var msg = '';
       if (info.cancelled.length) msg = '';
       else if (op.calendarOnly && calState(f, d) !== 'full') {
-        msg = esc('この日の個人開放は、' + monthJa(S.monthOf(d)) + 'の予定表で確かめてください。') +
-          (cal ? ' <a class="nowrap" href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '');
+        msg = esc('この日の個人開放は、' + monthJa(S.monthOf(d)) + 'の予定表で確かめてください。');
       } else if (info.holiday && op.holidays === 'no') msg = '祝日のため、個人開放はありません。';
       else if (calState(f, d) === 'full') msg = 'この日は個人開放がありません（予定表で確認）。';
       else msg = '原則の日程では、この日の個人開放はありません。';
@@ -935,6 +957,39 @@
       if (nx) h += '<div class="linkrow"><button type="button" class="btn" data-day="' + nx.date + '">次は ' + esc(dayLabel(nx.date) + ' ' + (nx.anytime ? '時間内はいつでも' : nx.start + '〜')) + '</button></div>';
     }
     return h;
+  }
+
+  function calendarInfoHtml(f, d) {
+    var op = f.openPlay || {}, cal = calendarLink(f, d), cst = calState(f, d);
+    var src = safeUrl(op.source) || safeUrl(f.url), others = otherCalendars(f, d);
+    var hasCals = (op.calendars || []).some(function (c) { return c && safeUrl(c.url); });
+    var h = cal ? ext(cal.url, esc(cal.label || '個人開放の予定表'), 'calendar-link') : src ? ext(src, '公式ページ', 'calendar-link') : '';
+    if (!hasCals) h += (h ? '<br>' : '') + '<span class="muted">月ごとの予定表は、公式ページで確かめてください</span>';
+    else h += (h ? '<br>' : '') + '<span class="muted">' + esc(monthJa(S.monthOf(d)) + (cst === 'full' ? 'の予定表にある休み・変更を、この日程に反映しています'
+      : cst === 'partial' ? 'の予定表の休み・変更は、一部だけこの日程に反映しています。行く前に予定表で確かめてください' : 'の休み・変更は、この日程に反映していません。行く前に予定表で確かめてください')) + '</span>';
+    if (others.length) h += '<br><span class="muted">ほかの月 </span>' + others.map(function (c) {
+      return ext(c.url, esc(monthJa(c.month) + 'の予定表' + (c.month < S.monthOf(d) ? '（参考）' : '')), 'calendar-link');
+    }).join('、');
+    return h;
+  }
+  function dayBlockHtml(f, d) {
+    var op = f.openPlay || {};
+    if (op.status !== 'yes') return '<p class="day-msg">' +
+      (op.status === 'no' ? 'バドミントンの個人開放はありません。' : '個人開放があるかは未確認です。') + '</p>' +
+      (op.statusNote ? '<p class="notice">' + esc(op.statusNote) + '</p>' : '') +
+      (f.publicNote ? '<p class="notice">' + esc(f.publicNote) + '</p>' : '');
+    var h = dayTimesHtml(f, d);
+    // 枠ごとの額は時間のすぐ隣へ。枠が無い日は施設の料金を参考として出す。
+    var sessions = S.dayInfo(f, d).sessions;
+    if (!sessions.length) h += '<p class="summary-fee"><span class="muted">個人開放の料金 </span>' + feeHtml(f, true) + '</p>';
+    h += '<p class="summary-solo"><span class="muted">1人での参加 </span>' + esc(soloText(f, true)) + '</p>';
+    h += '<div class="day-calendar">' + calendarInfoHtml(f, d) + '</div>';
+    h += '<div class="linkrow">' + shareButtonHtml(f, sessions.length > 0) + '</div>';
+    return h;
+  }
+  function shareButtonHtml(f, hasSessions) {
+    return '<button type="button" class="btn" id="shareDay" data-share="' + esc(f.id) + '">' + icon('share') +
+      (hasSessions ? 'この日を送る' : 'この施設を送る') + '</button>';
   }
 
   // 今日から6週間の日程を日ごとに。休館が続く日は1行にまとめる
@@ -979,7 +1034,7 @@
       }
       var rooms = uniq(l.list.map(function (x) { return x.room; }));
       var tag = l.list.some(function (x) { return x.uncertain; }) ? '<span class="tag strong">実施を確認</span>'
-        : l.list.every(function (x) { return x.status === 'confirmed'; }) ? '<span class="tag strong">予定表で確認</span>' : '<span class="tag">原則</span>';
+        : l.list.every(function (x) { return x.status === 'confirmed'; }) ? '<span class="tag strong">予定表で確認</span>' : '<span class="schedule-note">原則</span>';
       return row(l, '', esc(spans(l.list).map(spanText).join('、')) +
         (rooms.length === 1 ? ' <span class="muted">' + esc(rooms[0]) + '</span>' : '') +
         (l.off && l.off.length ? '<br><span class="muted">個人開放なし ' + esc(spans(l.off).map(spanText).join('、')) + '</span>' : '') +
@@ -1002,8 +1057,7 @@
 
   // 共有のリンクの日付として使えるか（形が正しく、実在し、今日から1年以内）
   function okDate(s) {
-    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && S.addDays(s, 0) === s &&
-      s >= now.date && S.diffDays(now.date, s) <= 365;
+    return R.validDate(s, now.date);
   }
 
   // 詳細を開く。opts.refresh は開いている詳細を描き直す（読んでいる位置を保つ）
@@ -1092,18 +1146,39 @@
     }
   }
 
-  // 注記の文。中の URL は「公式ページ」「PDF」のリンクにする
+  // 注記の名前をリンクにする。表示用の分割でも字句と句読点を保つ。
   function noteHtml(t) {
     t = String(t == null ? '' : t);
     var out = '', last = 0, re = /https?:\/\/[^\s（）()「」、。，]+/g, m;
     while ((m = re.exec(t))) {
-      var u = m[0].replace(/[.,;:]+$/, '');
-      // 「〜のページ（URL）」のように名前のあとの括弧にあるときは「開く」、文の中にあるときは「公式ページ」
-      out += esc(t.slice(last, m.index)) + (ext(u, /\.pdf([?#]|$)/i.test(u) ? 'PDF' : t.charAt(m.index - 1) === '（' ? '開く' : '公式ページ') || esc(u));
-      last = m.index + u.length;
+      var u = m[0].replace(/[.,;:]+$/, ''), prefix = t.slice(last, m.index);
+      var label = /([^。、「」（）()\s]+ページ)（$/.exec(prefix);
+      if (label && t.charAt(m.index + u.length) === '）') {
+        out += esc(prefix.slice(0, label.index)) + ext(u, esc(label[1]));
+        last = m.index + u.length + 1;
+      } else {
+        out += esc(prefix) + (ext(u, /\.pdf([?#]|$)/i.test(u) ? 'PDF' : t.charAt(m.index - 1) === '（' ? '開く' : '公式ページ') || esc(u));
+        last = m.index + u.length;
+      }
       re.lastIndex = last;
     }
     return out + esc(t.slice(last));
+  }
+  function rulesHtml(t) {
+    var text = String(t == null ? '' : t);
+    var lines = [], start = 0, closes = [], pairs = { '（': '）', '「': '」', '(': ')', '『': '』' };
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (pairs[ch]) closes.push(pairs[ch]);
+      else if (closes.length && ch === closes[closes.length - 1]) closes.pop();
+      if (ch === '。' && !closes.length) { lines.push(text.slice(start, i + 1)); start = i + 1; }
+    }
+    if (start < text.length) lines.push(text.slice(start));
+    return lines.map(function (line) { return '<span class="rule-line">' + noteHtml(line) + '</span>'; }).join('');
+  }
+  function viewStepsHtml(steps) {
+    return '<details class="view-steps"><summary>空き状況を見る手順</summary><ol class="steps">' +
+      steps.map(function (step) { return '<li>' + esc(step) + '</li>'; }).join('') + '</ol></details>';
   }
   // 写真（自由な利用許諾の写真だけ）。無ければ空中写真
   function licenseJa(s) {
@@ -1261,7 +1336,7 @@
     }
     var h = out.length ? '<ul class="when">' + out.join('') + '</ul><p class="muted small">今日（' + esc(mdJa(now.date)) + '）から、下の決まりで計算しました。</p>' : '';
     var rows = texts.filter(function (t) { return t[1]; });
-    if (rows.length) h += dl(rows.map(function (t) { return [t[0], noteHtml(t[1])]; }));
+    if (rows.length) h += dl(rows.map(function (t) { return [t[0], rulesHtml(t[1])]; }));
     return h;
   }
   function symbolsHtml(sym) {
@@ -1285,7 +1360,7 @@
     } else if (!av.note) {
       h += '<p class="small unk">空き状況を見る画面は、まだ確かめていません。施設の案内で確かめてください。</p>';
     }
-    if (steps) h += '<ol class="steps">' + steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    if (steps && steps.length) h += viewStepsHtml(steps);
     else if (url) h += '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
     if (sy) h += symbolsHtml(sy.symbols);
     h += outageHtml(sy);
@@ -1296,7 +1371,7 @@
       if (safeUrl(ns.url)) h += '<a class="btn sub wide" href="' + esc(ns.url) + '" target="_blank" rel="noopener">' + icon('out') + '空き状況を見る（新しいシステム・公式）</a>';
       if (nx.note) h += '<p class="small">' + noteHtml(nx.note) + '</p>';
       h += '<p class="small">' + loginLine(ns.loginToView, true) + '</p>';
-      h += ns.howToView && ns.howToView.length ? '<ol class="steps">' + ns.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>'
+      h += ns.howToView && ns.howToView.length ? viewStepsHtml(ns.howToView)
         : '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
       h += symbolsHtml(ns.symbols) + outageHtml(ns) + '</div>';
     }
@@ -1315,25 +1390,25 @@
           ['申込み', safeUrl(g.url) ? ext(g.url, '申込みの案内を開く') : null]
         ]);
       } else if (g.status === 'no') h += '<p class="lead">団体での貸し出しは確認できませんでした。</p>';
-      else h += '<p class="lead unk">未確認</p>';
+      else h += '<p class="small unk">未確認</p>';
       return h + '</section>';
     }
     var sid = sysIdOf(f), sy = sid ? SYS[sid] : null;
     if (b.canBook === 'no') {
-      h += '<p class="lead">団体で予約して借りることはできません。</p>' + (b.note ? '<p class="notice">' + noteHtml(b.note) + '</p>' : '');
+      h += '<p class="lead">団体で予約して借りることはできません。</p>' + (b.note ? '<p class="notice">' + rulesHtml(b.note) + '</p>' : '');
       return h + '</section>';
     }
-    if (b.suspended) h += '<div class="alert"><b>今は借りられません</b><p>' + noteHtml(b.suspended) + '</p></div>';
+    if (b.suspended) h += '<div class="alert"><b>今は借りられません</b><p>' + rulesHtml(b.suspended) + '</p></div>';
     // 制度として団体で借りられるかが分からない施設（案内どうしがはっきりしない）は、先にそう書く
-    if (b.canBook === 'unknown') h += '<p class="lead unk">団体で予約して借りられるかは、公式の案内でははっきりしません。下の案内を見て、施設に確かめてください。</p>';
+    if (b.canBook === 'unknown') h += '<p class="small unk">団体で予約して借りられるかは、公式の案内でははっきりしません。下の案内を見て、施設に確かめてください。</p>';
     h += availHtml(f, sid);
     if (isBasic(f)) {
       h += '<h3 class="d-h3">手続き</h3>' + dl([
-        ['借りられる団体', b.who ? noteHtml(b.who) : '<span class="unk">施設の案内で確かめてください</span>'],
-        ['利用者登録', b.register ? noteHtml(b.register) : null],
+        ['対象団体', b.who ? rulesHtml(b.who) : '<span class="unk">施設の案内で確かめてください</span>'],
+        ['利用者登録', b.register ? rulesHtml(b.register) : null],
         ['申し込める時期・料金', safeUrl(b.source || f.url) ? ext(b.source || f.url, '施設の案内を開く') : '<span class="unk">未確認</span>']
       ]);
-      if (b.note) h += '<p class="notice">' + noteHtml(b.note) + '</p>';
+      if (b.note) h += '<p class="notice">' + rulesHtml(b.note) + '</p>';
       return h + guideButtons(f, sid) + '</section>';
     }
     var notes = [b.note].concat((b.units || []).map(function (u) { return u.note; }));
@@ -1351,16 +1426,16 @@
     if ((b.units || []).length) h += '<h3 class="d-h3">借りる単位と料金</h3>' + unitsHtml(b.units, f);
     var steps = [
       // 文の中の URL はリンクにする（noteHtml は URL 以外をエスケープする）
-      ['借りられる団体', b.who ? noteHtml(b.who) : null],
-      ['利用者登録', b.register ? noteHtml(b.register) : sy && sy.register ? noteHtml(sy.register) : null],
-      ['支払い', b.payment ? noteHtml(b.payment) : sy && sy.payment ? noteHtml(sy.payment) : null],
-      ['取消し', b.cancel ? noteHtml(b.cancel) : sy && sy.cancel ? noteHtml(sy.cancel) : null],
-      ['予約の上限', b.limit ? noteHtml(b.limit) : null],
-      ['新しいシステムの登録', nx ? (nx.sy.register ? noteHtml(nx.sy.register) : '<span class="unk">新しい予約システムの予約のしかたで確かめてください</span>') : null]
+      ['対象団体', b.who ? rulesHtml(b.who) : null],
+      ['利用者登録', b.register ? rulesHtml(b.register) : sy && sy.register ? rulesHtml(sy.register) : null],
+      ['支払い', b.payment ? rulesHtml(b.payment) : sy && sy.payment ? rulesHtml(sy.payment) : null],
+      ['取消し', b.cancel ? rulesHtml(b.cancel) : sy && sy.cancel ? rulesHtml(sy.cancel) : null],
+      ['予約の上限', b.limit ? rulesHtml(b.limit) : null],
+      ['新しいシステムの登録', nx ? (nx.sy.register ? rulesHtml(nx.sy.register) : '<span class="unk">新しい予約システムの予約のしかたで確かめてください</span>') : null]
     ].filter(function (r) { return r[1] || (r[0] !== '予約の上限' && r[0] !== '新しいシステムの登録'); });
     // 手続きが1つも分からないときは「未確認」を並べず、表ごと出さない（分かることは下の注記）
     if (steps.some(function (r) { return r[1]; })) h += '<h3 class="d-h3">手続き</h3>' + scope + dl(steps);
-    if (b.note) h += '<p class="notice">' + noteHtml(b.note) + '</p>';
+    if (b.note) h += '<p class="notice">' + rulesHtml(b.note) + '</p>';
     return h + guideButtons(f, sid) + '</section>';
   }
   function specHtml(f) {
@@ -1444,18 +1519,26 @@
     var src = safeUrl(op.source) || safeUrl(f.url);
     var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button></div><div class="page-body">';
     var hasPhoto = (f.photos || []).some(function (p) { return p && p.file; });
-    h += heroHtml(f);
     h += '<h2 class="d-title">' + esc(nameOf(f)) + '</h2>';
     if (f.shortName && f.shortName !== f.name) h += '<p class="d-official">正式名 ' + esc(f.name) + '</p>';
     h += '<p class="d-sub">' + metaLine(f) + (f.kind ? ' · ' + esc(f.kind) : '') + '</p>';
-    h += factsHtml(f);
+    h += '<section class="d-sec day-sec" id="dDay">' + dayBlockHtml(f, d) + '</section>';
     // 工事・使用制限などのお知らせ（今日から6週間に重なるもの）
     var horizon = S.addDays(now.date, 41);
     var alerts = (f.alerts || []).filter(function (a) { return a && a.text && (!a.to || a.to >= now.date) && (!a.from || a.from <= horizon); });
     if (alerts.length) {
       h += '<div class="alert" role="note"><b>お知らせ</b>' + alerts.map(function (a) { return '<p>' + esc(a.text) + '</p>'; }).join('') + '</div>';
     }
+    // 自分の印
+    var w = ME.isWant(f.id), v = ME.isWent(f.id);
+    h += '<div class="d-actions">' +
+      '<button type="button" class="act' + (w ? ' on' : '') + '" data-want="' + esc(f.id) + '" aria-pressed="' + w + '">' + icon(w ? 'star-on' : 'star') + '行きたい</button>' +
+      '<button type="button" class="act' + (v ? ' on' : '') + '" data-went="' + esc(f.id) + '" aria-pressed="' + v + '">' + icon(v ? 'check-on' : 'check') + '行った</button>' +
+      '<button type="button" class="act" data-log="' + esc(f.id) + '">' + icon('note') + '練習を記録</button></div>';
+
     if (isBasic(f)) h += '<p class="notice">' + (f.kind ? esc(f.kind) + 'です。' : '') + 'この施設は、場所・バドミントンができること・予約の窓口までを載せています。料金と申し込める時期は、施設の案内で確かめてください。</p>';
+    h += heroHtml(f);
+    h += factsHtml(f);
     // このページの中の節へ飛ぶ（ページの #f= は変えない）
     var jumps = [];
     if (op.status === 'yes') jumps.push(['dDay', '個人開放']);
@@ -1466,37 +1549,13 @@
       return '<button type="button" class="jtab" data-jump="' + j[0] + '">' + esc(j[1]) + '</button>';
     }).join('') + '</nav>';
 
-    // 自分の印
-    var w = ME.isWant(f.id), v = ME.isWent(f.id);
-    h += '<div class="d-actions">' +
-      '<button type="button" class="act' + (w ? ' on' : '') + '" data-want="' + esc(f.id) + '" aria-pressed="' + w + '">' + icon(w ? 'star-on' : 'star') + '行きたい</button>' +
-      '<button type="button" class="act' + (v ? ' on' : '') + '" data-went="' + esc(f.id) + '" aria-pressed="' + v + '">' + icon(v ? 'check-on' : 'check') + '行った</button>' +
-      '<button type="button" class="act" data-log="' + esc(f.id) + '">' + icon('note') + '練習を記録</button>' +
-      '<button type="button" class="act" data-share="' + esc(f.id) + '">' + icon('link') + 'リンク</button></div>';
-
-    // 選んだ日
-    if (op.status === 'yes') h += '<section class="d-sec day-sec" id="dDay">' + dayBlockHtml(f, d) + '</section>';
-
     // 行く前の確認
     h += '<section class="d-sec"><h2>行く前の確認</h2>';
     if (op.status === 'yes') {
       var pre = [];
-      var others = otherCalendars(f, d);
-      var hasCals = (op.calendars || []).some(function (c) { return c && safeUrl(c.url); });
-      var calHtml = cal ? '<a href="' + esc(cal.url) + '" target="_blank" rel="noopener">' + esc(cal.label || '個人開放の予定表') + '</a>'
-        : src ? '<a href="' + esc(src) + '" target="_blank" rel="noopener">公式ページ</a>' : '';
-      if (!hasCals) calHtml += (calHtml ? '<br>' : '') + '<span class="muted">月ごとの予定表は、公式ページで確かめてください</span>';
-      else calHtml += (calHtml ? '<br>' : '') + '<span class="muted">' + esc(mJa + (cst === 'full' ? 'の予定表にある休み・変更を、この日程に反映しています'
-        : cst === 'partial' ? 'の予定表の休み・変更は、一部だけこの日程に反映しています。行く前に予定表で確かめてください' : 'の休み・変更は、この日程に反映していません。行く前に予定表で確かめてください')) + '</span>';
-      if (others.length) {
-        calHtml += '<br><span class="muted">ほかの月 </span>' + others.map(function (c) {
-          return '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(monthJa(c.month) + 'の予定表' + (c.month < S.monthOf(d) ? '（参考）' : '')) + '</a>';
-        }).join('、');
-      }
-      pre.push(['日程', calHtml || null]);
-      pre.push(['参加のしかた', op.entry ? esc(op.entry) : null]);
-      if (op.ticket) pre.push(['整理券・抽選', esc(op.ticket)]);
-      if (op.eligibility) pre.push(['利用できる人', esc(op.eligibility)]);
+      pre.push(['参加のしかた', op.entry ? rulesHtml(op.entry) : null]);
+      if (op.ticket) pre.push(['整理券・抽選', rulesHtml(op.ticket)]);
+      if (op.eligibility) pre.push(['利用できる人', rulesHtml(op.eligibility)]);
       pre.push(['1人での参加', op.solo === 'yes' ? '1人でも参加できると公式に記載あり'
         : op.solo === 'no' ? '<b>1人だけでは利用できません</b>' + (op.soloNote ? '<br><span class="muted">' + esc(op.soloNote) + '</span>' : '')
           : '<span class="unk">公式の記載なし（相手の紹介や組み合わせは保証されません）</span>']);
@@ -1508,15 +1567,12 @@
       h += dl(pre);
       h += '<p class="notice">大会・教室などで個人開放が無い日があります。<b>行く日の予定表</b>を公式ページで確かめてください。</p>';
     } else if (op.status === 'no') {
-      h += '<p class="lead">バドミントンの個人開放はありません。' + (bookTri(f) === true ? '団体でコートを借りることはできます。' : '') +
-        (op.statusNote ? '<br><span class="muted">' + esc(op.statusNote) + '</span>' : '') + '</p>';
-      if (f.publicNote) h += '<p class="notice">' + esc(f.publicNote) + '</p>';
+      h += '<p class="lead">バドミントンの個人開放はありません。' + (bookTri(f) === true ? '団体でコートを借りることはできます。' : '') + '</p>';
     } else {
-      h += '<p class="lead">バドミントンの個人開放があるかは、まだ確認できていません。' +
-        (op.statusNote ? '<br><span class="muted">' + esc(op.statusNote) + '</span>' : '') + '</p>';
-      if (f.publicNote) h += '<p class="notice">' + esc(f.publicNote) + '</p>';
+      h += '<p class="lead">バドミントンの個人開放があるかは、まだ確認できていません。</p>';
       if (f.tel) h += dl([['電話', '<a href="tel:' + esc(f.tel.replace(/[^\d+]/g, '')) + '">' + esc(f.tel) + '</a>']]);
     }
+    if (op.status !== 'yes') h += '<div class="linkrow">' + shareButtonHtml(f, false) + '</div>';
     h += '</section>';
 
     // 個人開放の日程（6週間）
@@ -1549,7 +1605,7 @@
       if (f.closed) ex.push('休館日: ' + f.closed);
       (op.rules || []).forEach(function (r) { ex.push(r); });
       if (op.capacity) ex.push('定員: ' + op.capacity);
-      if (ex.length) h += '<p class="notice">' + ex.map(esc).join('<br>') + '</p>';
+      if (ex.length) h += '<p class="notice">' + ex.map(rulesHtml).join('<br>') + '</p>';
       h += '</section>';
     }
 
@@ -1658,7 +1714,7 @@
     state.date = day;
     render();
     var hash = 'f=' + encodeURIComponent(id) + '&d=' + day;
-    history.replaceState(history.state, '', '#' + hash);
+    history.replaceState(history.state, '', '?openExternalBrowser=1#' + hash);
     routed = hash;
     openDetail(id, day, { refresh: true, top: true, focus: '#dDayHead' });
   }
@@ -1673,7 +1729,7 @@
       d = now.date;
       if (/(^|&)d=/.test(location.hash)) {
         var hash = 'f=' + encodeURIComponent(id) + '&d=' + d;
-        history.replaceState(history.state, '', '#' + hash);
+        history.replaceState(history.state, '', '?openExternalBrowser=1#' + hash);
         routed = hash;
       }
     }
@@ -1730,7 +1786,7 @@
     var open = !$('detail').hidden || !$('me').hidden || !$('guide').hidden;
     $('top').inert = open;
     $('sheet').inert = open;
-    $('mapwrap').inert = open && narrow.matches;
+    $('mapwrap').inert = (open && narrow.matches) || !$('guide').hidden;
     // 予約のしかたは詳細の上に重ねて開くので、その間は下の詳細も操作できなくする
     $('detail').inert = !$('guide').hidden;
   }
@@ -1750,6 +1806,11 @@
     lastFocus = null;
     lastKey = null;
     if (target && target.focus) target.focus({ preventScroll: false });
+  }
+
+  function homeScreenHtml() {
+    return '<p>iPhone では、Safari の「共有 → ホーム画面に追加」で置けます。</p>' +
+      '<p>Safari の記録は、ホーム画面のアプリに引き継がれないことがあります。Safari で「控えを保存」し、ホーム画面のアプリで「控えから戻す」を使ってください。</p>';
   }
 
   // ---------- 自分の記録 ----------
@@ -1789,6 +1850,7 @@
     h += '<section class="d-sec"><h2>控え</h2><p class="lead">機種を変えるときや、ブラウザのデータを消す前に、控えのファイルを保存してください。</p>' +
       '<div class="linkrow"><button type="button" class="btn" id="exportMe">控えを保存</button>' +
       '<label class="btn">控えから戻す<input type="file" id="importMe" accept="application/json,.json" hidden></label></div></section>';
+    h += '<section class="d-sec home-screen"><h2>ホーム画面に追加</h2>' + homeScreenHtml() + '</section>';
     h += '</div>';
     var page = $('me');
     if (!lastFocus) lastFocus = document.activeElement;
@@ -1817,7 +1879,7 @@
   function sysFacilities(sid) { return FAC.filter(function (f) { var nx = nextSysOf(f); return sysIdOf(f) === sid || (nx && nx.id === sid); }); }
   function guideAvailHtml(sy) {
     var h = '<p class="lead">' + loginLine(sy.loginToView, true) + '</p>' + outageHtml(sy);
-    if (sy.howToView && sy.howToView.length) h += '<ol class="steps">' + sy.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    if (sy.howToView && sy.howToView.length) h += viewStepsHtml(sy.howToView);
     else h += '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
     h += symbolsHtml(sy.symbols);
     if (safeUrl(sy.url)) h += '<div class="linkrow">' + ext(sy.url, icon('out') + '空き状況を見る（公式）', 'btn sub') + '</div>';
@@ -1859,7 +1921,7 @@
       var scope = nBasic ? '<p class="notice">' + (full.length ? 'この流れは、' + esc(full.map(nameOf).join('・')) + 'の案内で確かめた決まりです。' : '') +
         'この地図のほかの' + nBasic + '施設は、決まりが違うことがあるので、施設ごとの案内で確かめてください。</p>' : '';
       h += '<section class="d-sec"><h2>予約の流れ</h2>' + scope + '<ol class="flow">' + flow.map(function (x) {
-        return '<li><b>' + esc(x[0]) + '</b><p>' + (x[1] ? noteHtml(x[1]) : '<span class="unk">公式の案内では確かめていません</span>') + '</p></li>';
+        return '<li><b>' + esc(x[0]) + '</b><p>' + (x[1] ? rulesHtml(x[1]) : '<span class="unk">公式の案内では確かめていません</span>') + '</p></li>';
       }).join('') + '</ol>' + (sy.windows ? whenHtml(sy.windows, [], [sy.note]) : '') +
         (sy.note ? '<p class="notice">' + noteHtml(sy.note) + '</p>' : '') +
         '<p class="muted small">施設ごとに決まりが違うことがあります。施設のページの「予約して借りる」も見てください。</p></section>';
@@ -1908,6 +1970,7 @@
     if (!file) return;
     file.text().then(function (t) {
       ME.importJSON(t);
+      state.home = ME.getPref('home') || '';
       toast('控えから戻しました');
       openMe();
       render();
@@ -1947,7 +2010,7 @@
     $('feeRadios').innerHTML = fees.map(function (x) {
       return '<label><input type="radio" name="fee" value="' + (x[0] == null ? '' : x[0]) + '"' + (state.maxFee === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>';
     }).join('') + '<p class="hint" style="flex-basis:100%">市内・市外で料金が違う施設は、住んでいる市町村を選ぶとその料金で比べます。選ばないときは市外の料金です。</p>' +
-      '<label class="field" style="flex-basis:100%">住んでいる市町村<select name="home"><option value="">選ばない</option>' +
+      '<label class="field" style="flex-basis:100%">住んでいる市町村<select name="home"><option value="">選ばない（市外の料金）</option>' +
       CITY_ORDER.map(function (c) { return '<option' + (state.home === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '<option value="tama-out"' + (state.home === 'tama-out' ? ' selected' : '') + '>多摩地区の外</option></select></label>';
     var courts = [[null, '指定なし'], [4, '4面以上'], [6, '6面以上'], [8, '8面以上']];
     $('courtRadios').innerHTML = courts.map(function (x) {
@@ -1957,6 +2020,7 @@
     form.openOnly.checked = state.openOnly;
     form.bookOnly.checked = state.bookOnly;
     form.acOnly.checked = state.acOnly;
+    form.excludePairs.checked = state.excludePairs;
     if (!form.includeUnknown) {
       var lab = document.createElement('label');
       lab.className = 'check';
@@ -1977,6 +2041,7 @@
     state.openOnly = form.openOnly.checked;
     state.bookOnly = form.bookOnly.checked;
     state.acOnly = form.acOnly.checked;
+    state.excludePairs = form.excludePairs.checked;
     state.includeUnknown = form.includeUnknown.checked;
     state.home = form.home.value;
     ME.setPref('home', state.home);
@@ -1987,7 +2052,7 @@
     state.q = ''; $('q').value = '';
     state.band = null;
     state.toggles = { walkIn: false, nearStation: false, parking: false };
-    state.cities = {}; state.maxFee = null; state.minCourts = null; state.openOnly = false; state.bookOnly = false; state.acOnly = false; state.includeUnknown = false;
+    state.cities = {}; state.maxFee = null; state.minCourts = null; state.openOnly = false; state.bookOnly = false; state.acOnly = false; state.excludePairs = false; state.includeUnknown = false;
     render();
   }
 
@@ -2006,9 +2071,10 @@
       '<li><b>受付 ○時まで</b>: 入場や券の発売の締め切りです。過ぎると「受付終了」と出ます。</li>' +
       '<li>どの日程も、当日の入場や空きは保証しません。行く前に施設の予定表を確かめてください。</li>' +
       '<li>祝日と年末年始は、施設ごとの決まりに合わせて外しています。決まりが分からない日は「未確認」と出します。</li></ul>' +
-      '<h3>料金</h3><p>大人の個人開放の料金を出しています。時間帯で違う施設は、枠ごとの料金です。市内・市外で違う施設は、絞り込みで住んでいる市町村を選ぶと、その料金で比べます。市内料金にほかの市の人も入る施設や、カードなどが要る施設は「条件あり」と出します。</p>' +
+      '<h3>料金</h3><p>大人の個人開放の料金を出しています。時間帯で違う施設は、枠ごとの料金です。市内・市外で違う施設は、住んでいる市町村を選ぶと、その料金で比べます。選ばないときは市外の料金です。市内料金にほかの市の人も入る施設や、カードなどが要る施設は「条件あり」と出します。</p>' +
       '<h3>距離</h3><p>現在地からの直線距離です。道のりや時間ではありません。</p>' +
       '<h3>自分の記録</h3><p>行きたい・行った・練習の記録は、この端末のブラウザにだけ保存します。送信はしません。</p>' +
+      '<h3>ホーム画面に追加</h3>' + homeScreenHtml() +
       '<h3>情報の確認日</h3><p>' + (META.checked ? esc(jpRange(META.checked, META.checkedTo)) : '—') + '。誤りを見つけたら、施設の詳細の「情報の修正を送る」から知らせてください。</p>' +
       '<h3>地図</h3><p>地図は OpenFreeMap（© OpenMapTiles、© OpenStreetMap contributors）、位置は国土地理院の住所検索で求めています。</p>';
     $('dlgAbout').showModal();
@@ -2113,9 +2179,50 @@
       return;
     }
     if (t.dataset.share) {
-      var url = location.href.split('#')[0] + '#f=' + encodeURIComponent(t.dataset.share) + '&d=' + (dd || state.date);
-      copyText(url, 'リンクをコピーしました');
+      shareDay(BY[t.dataset.share], dd || state.date);
     }
+  }
+  function sharePayload(f, d) {
+    var info = S.dayInfo(f, d), op = f.openPlay || {};
+    var hasSessions = op.status === 'yes' && info.sessions.length > 0;
+    var url = R.externalUrl(location, 'f=' + encodeURIComponent(f.id) + (hasSessions ? '&d=' + d : ''));
+    if (!hasSessions) return { title: nameOf(f), text: [nameOf(f), cityOf(f), url].filter(Boolean).join('\n'), url: url };
+    var lines = [jpDate(d) + '（' + wk(d) + '） ' + nameOf(f)];
+    var fee0 = feeText(f, true, info.sessions[0]) || '料金は未確認';
+    var sameFee = info.sessions.every(function (x) { return (feeText(f, true, x) || '料金は未確認') === fee0; });
+    // 日程の区分ごとにまとめ、確認済みと原則の日程を混同しない。
+    var statuses = uniq(info.sessions.map(function (x) { return x.status === 'confirmed' ? '予定表で確認' : '原則の日程'; }));
+    statuses.forEach(function (status) {
+      lines.push('（' + status + '）');
+      info.sessions.forEach(function (x) {
+        if ((x.status === 'confirmed' ? '予定表で確認' : '原則の日程') !== status) return;
+        lines.push((x.anytime ? '時間内はいつでも ' : '') + x.start + '〜' + x.end +
+          (sameFee ? '' : ' ' + (feeText(f, true, x) || '料金は未確認')));
+        if (x.uncertain) lines.push(x.uncertain);
+      });
+    });
+    if (sameFee) lines.push(fee0);
+    lines.push('行く前に公式の予定表を確かめてください。', url);
+    return { title: nameOf(f) + ' ' + shortDate(d), text: lines.join('\n'), url: url };
+  }
+  function showShareFallback(payload) {
+    $('shareText').value = payload.text;
+    $('shareStatus').textContent = '文とリンクをコピーして送れます。';
+    if (!$('dlgShare').open) $('dlgShare').showModal();
+    $('shareText').focus();
+    $('shareText').select();
+  }
+  function shareDay(f, d) {
+    var payload = sharePayload(f, d);
+    function failed(error) { if (!error || error.name !== 'AbortError') showShareFallback(payload); }
+    if (!navigator.share) { showShareFallback(payload); return Promise.resolve(); }
+    try { return Promise.resolve(navigator.share(payload)).catch(failed); }
+    catch (error) { failed(error); return Promise.resolve(); }
+  }
+  function syncLineBanner() {
+    var link = $('lineExternal');
+    link.hidden = !(CFG.showLineBrowserHint && /Line\//i.test(navigator.userAgent || ''));
+    link.href = R.externalUrl(location, location.hash);
   }
   function copyText(text, ok) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2128,33 +2235,34 @@
   // 共有のリンクやブックマークから直接開いたときは、前のページへ戻らず、その場で一覧に替える
   var routed = null;
   function go(hash, replace) {
-    if (replace) history.replaceState(history.state, '', '#' + hash);
-    else history.pushState({ bm: 1, key: lastKey || null }, '', '#' + hash);
+    if (replace) history.replaceState(history.state, '', '?openExternalBrowser=1#' + hash);
+    else history.pushState({ bm: 1, key: lastKey || null }, '', '?openExternalBrowser=1#' + hash);
     route();
   }
   function closePage() {
     if (history.state && history.state.bm) { history.back(); return; }
-    history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(null, '', location.pathname + '?openExternalBrowser=1');
     route();
   }
 
   function route() {
+    syncLineBanner();
     var h = location.hash.replace(/^#/, '');
     if (h === routed) return;
     routed = h;
-    if (h === 'me') { closeGuide(); closeDetail(); openMe(); return; }
+    var parsed = R.parse(h, { today: now.date, facilities: BY, systems: SYS });
+    if (parsed.kind === 'me') { closeGuide(); closeDetail(); openMe(); return; }
     closeMe();
-    var p = new URLSearchParams(h);
-    if (p.has('g') && openGuide(p.get('g'))) return;
+    if (parsed.kind === 'guide' && openGuide(parsed.id)) return;
     closeGuide();
-    var d = p.get('d');
+    var d = parsed.date;
     if (okDate(d) && state.date !== d) { state.date = d; state.view = 'sessions'; render(); }
-    var id = p.get('f');
-    if (id && BY[id] && d !== null && !okDate(d)) {
+    var id = parsed.kind === 'facility' ? parsed.id : null;
+    if (parsed.canonicalHash) {
       // 過ぎた日・あり得ない日のリンクは日付を外す（一覧で選んでいる日で開く）
       d = null;
-      routed = 'f=' + encodeURIComponent(id);
-      history.replaceState(history.state, '', '#' + routed);
+      routed = parsed.canonicalHash;
+      history.replaceState(history.state, '', '?openExternalBrowser=1#' + routed);
     }
     if (id && BY[id]) {
       var cur = $('detail');
@@ -2195,7 +2303,19 @@
       clearTimeout(qTimer);
       qTimer = setTimeout(function () { state.q = $('q').value.trim(); render(); }, 150);
     });
-    $('sort').addEventListener('change', function () { state.sort = $('sort').value; render(); });
+    $('sort').addEventListener('change', function () {
+      if ($('sort').value === 'distance' && !state.origin) { locate(false); return; }
+      state.sort = $('sort').value; render();
+    });
+    $('homeChoice').addEventListener('click', function () {
+      $('homeSelect').innerHTML = '<option value="">選ばない（市外の料金）</option>' + CITY_ORDER.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '<option value="tama-out">多摩地区の外</option>';
+      $('homeSelect').value = state.home;
+      $('dlgHome').showModal();
+    });
+    $('homeForm').addEventListener('submit', function (e) {
+      if (!e.submitter || e.submitter.value !== 'apply') return;
+      state.home = $('homeSelect').value; ME.setPref('home', state.home); render();
+    });
     $('openFilters').addEventListener('click', openFilters);
     $('filtersForm').addEventListener('submit', function (e) {
       if (e.submitter && e.submitter.value === 'apply') applyFilters();
@@ -2208,7 +2328,15 @@
       form.openOnly.checked = false;
       form.bookOnly.checked = false;
       form.acOnly.checked = false;
+      form.excludePairs.checked = false;
       form.includeUnknown.checked = false;
+    });
+    $('lineExternal').addEventListener('click', function () { this.href = R.externalUrl(location, location.hash); });
+    $('copyShare').addEventListener('click', function () {
+      var text = $('shareText').value;
+      function failed() { $('shareStatus').textContent = 'コピーできませんでした。欄の文を選んでコピーしてください。'; $('shareText').focus(); $('shareText').select(); }
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { failed(); return; }
+      try { Promise.resolve(navigator.clipboard.writeText(text)).then(function () { $('shareStatus').textContent = '文とリンクをコピーしました'; }, failed); } catch (error) { failed(); }
     });
     $('locate').addEventListener('click', function () { locate(false); });
     $('openMe').addEventListener('click', function () { lastFocus = $('openMe'); lastKey = null; go('me'); });
