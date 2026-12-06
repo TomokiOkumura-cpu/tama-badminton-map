@@ -31,6 +31,13 @@
   function shortDate(s) { return md(s) + '（' + wk(s) + '）'; }
   function longDate(s) { var p = S.parts(s); return p.m + '月' + p.d + '日（' + wk(s) + '）'; }
   function jpDate(s) { var p = S.parts(s); return p.y + '年' + p.m + '月' + p.d + '日'; }
+  // 「2026年12月5日〜6日」。同じ月なら日だけ、同じ年なら月日だけを後ろに付ける
+  function jpRange(a, b) {
+    if (!b || b === a) return jpDate(a);
+    var p = S.parts(a), q = S.parts(b);
+    if (p.y !== q.y) return jpDate(a) + '〜' + jpDate(b);
+    return jpDate(a) + '〜' + (p.m !== q.m ? q.m + '月' : '') + q.d + '日';
+  }
   function rel(s) { var n = S.diffDays(now.date, s); return n === 0 ? '今日' : n === 1 ? '明日' : null; }
   function yen(n) { return n === 0 ? '無料' : n.toLocaleString('ja-JP') + '円'; }
   function nameOf(f) { return f.shortName || f.name; }
@@ -411,7 +418,7 @@
     if (op.status !== 'yes') return '<p class="next muted">個人開放は未確認</p>';
     var sum = S.summarize(f);
     var h = '<p class="next">個人開放 ' + esc(sum || '');
-    if (next) h += ' · 次は <b>' + esc(shortDate(next.date)) + ' ' + esc(next.anytime ? '随時' : next.start) + '</b>';
+    if (next) h += ' · <span class="nowrap">次は <b>' + esc(shortDate(next.date)) + ' ' + esc(next.anytime ? '随時' : next.start) + '</b></span>';
     else if (op.calendarOnly) h += '';
     else h += ' · <span class="muted">6週間内の枠なし</span>';
     return h + '</p>';
@@ -506,7 +513,7 @@
   function renderFoot() {
     var cities = {};
     FAC.forEach(function (f) { if (f.operatorCity) cities[f.operatorCity] = 1; });
-    var checked = META.checked ? jpDate(META.checked) : '';
+    var checked = META.checked ? jpRange(META.checked, META.checkedTo) : '';
     var html = '<span>掲載 ' + FAC.length + '施設（' + Object.keys(cities).length + '市町村）' + (checked ? ' · ' + esc(checked) + 'に公式ページで確認' : '') + '</span>' +
       '<button type="button" data-about>このサイトについて</button>';
     $('foot').innerHTML = html;
@@ -919,7 +926,7 @@
       if (info.cancelled.length) msg = '';
       else if (op.calendarOnly && calState(f, d) !== 'full') {
         msg = esc('この日の個人開放は、' + monthJa(S.monthOf(d)) + 'の予定表で確かめてください。') +
-          (cal ? ' <a href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '');
+          (cal ? ' <a class="nowrap" href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '');
       } else if (info.holiday && op.holidays === 'no') msg = '祝日のため、個人開放はありません。';
       else if (calState(f, d) === 'full') msg = 'この日は個人開放がありません（予定表で確認）。';
       else msg = '原則の日程では、この日の個人開放はありません。';
@@ -1030,7 +1037,9 @@
   function outageHtml(sy) {
     var o = sy && sy.outage;
     if (!o || !o.text || (o.to && now.date > o.to)) return '';
-    return '<p class="small outage">' + noteHtml(o.text) + '</p>';
+    var t = String(o.text), i = t.indexOf('。');
+    if (i < 0 || i === t.length - 1) return '<p class="small outage"><b>' + noteHtml(t) + '</b></p>';
+    return '<p class="small outage"><b>' + noteHtml(t.slice(0, i + 1)) + '</b>' + noteHtml(t.slice(i + 1)) + '</p>';
   }
   function num(n) { return Number(n).toLocaleString('ja-JP'); }
   function mdJa(s) { var p = S.parts(s); return p.m + '月' + p.d + '日'; }
@@ -1103,14 +1112,17 @@
   function heroHtml(f) {
     var ph = (f.photos || []).filter(function (p) { return p && p.file; });
     if (!ph.length) return aerialHtml(f, 'hero');
-    return '<div class="photos hero" tabindex="0" role="group" aria-label="施設の写真 ' + ph.length + '枚">' + ph.map(function (p, i) {
+    var navs = ph.length > 1 ? '<button type="button" class="p-nav prev" data-photo="-1" aria-label="前の写真">' + icon('back') + '</button>' +
+      '<button type="button" class="p-nav next" data-photo="1" aria-label="次の写真">' + icon('back') + '</button>' : '';
+    return '<div class="hero hero-wrap"><div class="photos" tabindex="0" role="group" aria-label="施設の写真 ' + ph.length + '枚">' + ph.map(function (p, i) {
       var c = p.credit || {};
       return '<figure class="photo"><img src="' + esc(p.file) + '" width="' + (p.w || 1200) + '" height="' + (p.h || 800) + '" alt="' + esc(p.alt || nameOf(f)) + '"' +
         (i ? ' loading="lazy"' : '') + ' decoding="async">' +
-        '<figcaption>' + (ph.length > 1 ? '<span class="num">' + (i + 1) + '/' + ph.length + '</span> ' : '') + (p.caption ? esc(p.caption) + '<br>' : '') +
+        (ph.length > 1 ? '<span class="p-count">' + (i + 1) + ' / ' + ph.length + '</span>' : '') +
+        '<figcaption>' + (p.caption ? esc(p.caption) + '<br>' : '') +
         '<span class="credit">写真 ' + esc(c.author) + '・' + (safeUrl(c.licenseUrl) ? ext(c.licenseUrl, esc(licenseJa(c.license))) : esc(licenseJa(c.license))) + '・縮小して掲載 ' +
         ext(c.page, '元の写真') + '</span></figcaption></figure>';
-    }).join('') + '</div>';
+    }).join('') + '</div>' + navs + '</div>';
   }
 
   // 冷暖房: 組み立て（build_data.py）が、利用停止中でない室から求めた値。
@@ -1171,22 +1183,64 @@
     }
     return esc(t);
   }
+  function feeOutsideValue(u) {
+    var t = u.feeOutside || '';
+    var m = /市内(?:料金)?の([0-9.]+)倍/.exec(t), all = String(u.fee || '').match(/[0-9,]+円/g) || [], base = all.length === 1 ? /([0-9,]+)円/.exec(all[0]) : null;
+    if (!m || !base) return null;
+    var v = Number(base[1].replace(/,/g, '')) * Number(m[1]);
+    return v % 100 === 0 ? num(v) + '円' : null;
+  }
   // 「市内」「町内」「村内」: 市外の料金が書いてあるときだけ、区別の言葉を付ける
   function areaWords(f) {
     var c = String(f.operatorCity || ''), k = c.charAt(c.length - 1);
     k = k === '町' || k === '村' ? k : '市';
     return [k + '内', k + '外'];
   }
-  // 借りる単位の表。電話の幅では、行ごとに縦に積む（css の table.units）
+  // 借りる単位の表。室ごとにまとめ、2つ以上の単位で同じ時間割は室の頭に1回だけ出す。
+  // 市外の決まり（「市内料金の2倍」など）が室の中で同じなら、室の下に1回だけ出す（額を計算できる単位は額を添える）
   function unitsHtml(units, f) {
-    var aw = areaWords(f);
-    return '<table class="rules units"><thead><tr><th>借りる単位</th><th>時間</th><th>料金</th></tr></thead><tbody>' + units.map(function (u) {
-      var fo = feeOutside(u);
-      return '<tr><td class="u-name"><b>' + esc(u.room || '') + '</b>' + (u.unit ? '<br>' + esc(u.unit) : '') + (u.courts ? '<br><span class="muted">バドミントン' + u.courts + '面</span>' : '') + '</td>' +
-        '<td class="t" data-label="時間">' + ((u.slots || []).length ? u.slots.map(function (x) { return '<span class="slot">' + esc(x) + '</span>'; }).join(' ') : '<span class="unk">未確認</span>') + '</td>' +
-        '<td class="u-fee" data-label="料金">' + (u.fee ? (fo ? aw[0] + ' ' : '') + esc(u.fee) : '<span class="unk">未確認</span>') + (fo ? '<br>' + aw[1] + ' ' + fo : '') +
-        (u.note ? '<br><span class="muted">' + noteHtml(u.note) + '</span>' : '') + '</td></tr>';
+    var aw = areaWords(f), groups = [], at = {};
+    units.forEach(function (u) {
+      var k = u.room || '';
+      if (!(k in at)) { at[k] = groups.length; groups.push([]); }
+      groups[at[k]].push(u);
+    });
+    return groups.map(function (list) { return unitGroupHtml(list, aw); }).join('');
+  }
+  function slotsHtml(slots) {
+    return slots.map(function (x) { return '<span class="slot">' + esc(x) + '</span>'; }).join(' ');
+  }
+  function unitGroupHtml(list, aw) {
+    var count = {}, common = null, best = 1;
+    list.forEach(function (u) {
+      if (!(u.slots || []).length) return;
+      var k = JSON.stringify(u.slots);
+      count[k] = (count[k] || 0) + 1;
+      if (count[k] > best) { best = count[k]; common = k; }
+    });
+    var rules = list.map(function (u) { return u.feeOutside || ''; });
+    var oneRule = list.length > 1 && rules[0] && rules.every(function (r) { return r === rules[0]; }) ? rules[0] : null;
+    var h = '<div class="ugroup"><h4 class="u-room">' + esc(list[0].room || '') + '</h4>';
+    // どの単位にも時間割が無い室は、「未確認」を室の頭に1回だけ出す
+    var none = list.length > 1 && list.every(function (u) { return !(u.slots || []).length; });
+    if (common) h += '<p class="u-line"><span class="u-lbl">時間</span><span class="u-val">' + slotsHtml(JSON.parse(common)) + '</span></p>';
+    else if (none) h += '<p class="u-line"><span class="u-lbl">時間</span><span class="u-val"><span class="unk">未確認</span></span></p>';
+    h += '<table class="ufees"><tbody>' + list.map(function (u) {
+      var slots = u.slots || [], own = slots.length ? JSON.stringify(slots) !== common : !!common;
+      var fo = null;
+      if (u.feeOutside) {
+        if (oneRule) { var v = feeOutsideValue(u); fo = v ? esc(v) : null; } else fo = feeOutside(u);
+      }
+      var name = (u.unit ? esc(u.unit) : (list.length > 1 ? '—' : '')) + (u.courts ? '<span class="u-courts">バドミントン' + u.courts + '面</span>' : '');
+      var cell = '', hasTime = !none && (own || !common);
+      if (hasTime) cell += '<p class="u-line"><span class="u-lbl">時間</span><span class="u-val">' + (slots.length ? slotsHtml(slots) : '<span class="unk">未確認</span>') + '</span></p>';
+      // 時間を行に出さないときは、料金の見出しも付けない（単位と額だけを並べる）
+      cell += '<p class="u-line">' + (hasTime ? '<span class="u-lbl">料金</span>' : '') + '<span class="u-val">' + (u.fee ? (u.feeOutside ? aw[0] + ' ' : '') + esc(u.fee) : '<span class="unk">未確認</span>') +
+        (fo ? '<br>' + aw[1] + ' ' + fo : '') + (u.note ? '<br><span class="muted">' + noteHtml(u.note) + '</span>' : '') + '</span></p>';
+      return '<tr>' + (name ? '<th scope="row">' + name + '</th>' : '') + '<td' + (name ? '' : ' colspan="2"') + '>' + cell + '</td></tr>';
     }).join('') + '</tbody></table>';
+    if (oneRule) h += '<p class="u-rule">' + esc(aw[1]) + 'の料金: ' + esc(oneRule) + '</p>';
+    return h + '</div>';
   }
   // 申し込める時期。決まりが構造で書いてあり、中止・休止の注記が無いときだけ今日から計算する。公式の文はいつも並べる
   function whenHtml(win, texts, notes) {
@@ -1239,7 +1293,7 @@
     if (nx) {
       var ns = nx.sy;
       h += '<div class="avail-next"><p class="avail-sys"><span class="avail-when">' + esc(nx.from) + '</span>' + esc(ns.name) + '</p>';
-      if (safeUrl(ns.url)) h += '<a class="btn primary wide" href="' + esc(ns.url) + '" target="_blank" rel="noopener">' + icon('out') + '空き状況を見る（新しいシステム・公式）</a>';
+      if (safeUrl(ns.url)) h += '<a class="btn sub wide" href="' + esc(ns.url) + '" target="_blank" rel="noopener">' + icon('out') + '空き状況を見る（新しいシステム・公式）</a>';
       if (nx.note) h += '<p class="small">' + noteHtml(nx.note) + '</p>';
       h += '<p class="small">' + loginLine(ns.loginToView, true) + '</p>';
       h += ns.howToView && ns.howToView.length ? '<ol class="steps">' + ns.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>'
@@ -1293,7 +1347,7 @@
     var scope = nx ? '<p class="notice small">申し込める時期と手続きは、' + esc(nx.until) + '（' + esc(sy ? sy.name : '今の予約システム') + 'で申し込む分）の決まりです。' +
       esc(nx.from) + 'は、新しい予約システムの予約のしかたで確かめてください。</p>' : '';
     // 決まりが1つも無いときは、中身のない見出しを出さない
-    if (when) { h += '<h3 class="d-h3">申し込める時期</h3>' + scope + outageHtml(sy) + when; scope = ''; }
+    if (when) { h += '<h3 class="d-h3">申し込める時期</h3>' + scope + when; scope = ''; }
     if ((b.units || []).length) h += '<h3 class="d-h3">借りる単位と料金</h3>' + unitsHtml(b.units, f);
     var steps = [
       // 文の中の URL はリンクにする（noteHtml は URL 以外をエスケープする）
@@ -1395,6 +1449,12 @@
     if (f.shortName && f.shortName !== f.name) h += '<p class="d-official">正式名 ' + esc(f.name) + '</p>';
     h += '<p class="d-sub">' + metaLine(f) + (f.kind ? ' · ' + esc(f.kind) : '') + '</p>';
     h += factsHtml(f);
+    // 工事・使用制限などのお知らせ（今日から6週間に重なるもの）
+    var horizon = S.addDays(now.date, 41);
+    var alerts = (f.alerts || []).filter(function (a) { return a && a.text && (!a.to || a.to >= now.date) && (!a.from || a.from <= horizon); });
+    if (alerts.length) {
+      h += '<div class="alert" role="note"><b>お知らせ</b>' + alerts.map(function (a) { return '<p>' + esc(a.text) + '</p>'; }).join('') + '</div>';
+    }
     if (isBasic(f)) h += '<p class="notice">' + (f.kind ? esc(f.kind) + 'です。' : '') + 'この施設は、場所・バドミントンができること・予約の窓口までを載せています。料金と申し込める時期は、施設の案内で確かめてください。</p>';
     // このページの中の節へ飛ぶ（ページの #f= は変えない）
     var jumps = [];
@@ -1403,7 +1463,7 @@
     jumps.push(['dSpec', '施設']);
     jumps.push(['dAccess', 'アクセス']);
     h += '<nav class="jump" aria-label="このページの節">' + jumps.map(function (j) {
-      return '<button type="button" class="chip" data-jump="' + j[0] + '">' + esc(j[1]) + '</button>';
+      return '<button type="button" class="jtab" data-jump="' + j[0] + '">' + esc(j[1]) + '</button>';
     }).join('') + '</nav>';
 
     // 自分の印
@@ -1413,13 +1473,6 @@
       '<button type="button" class="act' + (v ? ' on' : '') + '" data-went="' + esc(f.id) + '" aria-pressed="' + v + '">' + icon(v ? 'check-on' : 'check') + '行った</button>' +
       '<button type="button" class="act" data-log="' + esc(f.id) + '">' + icon('note') + '練習を記録</button>' +
       '<button type="button" class="act" data-share="' + esc(f.id) + '">' + icon('link') + 'リンク</button></div>';
-
-    // 工事・使用制限などのお知らせ（今日から6週間に重なるもの）
-    var horizon = S.addDays(now.date, 41);
-    var alerts = (f.alerts || []).filter(function (a) { return a && a.text && (!a.to || a.to >= now.date) && (!a.from || a.from <= horizon); });
-    if (alerts.length) {
-      h += '<div class="alert" role="note"><b>お知らせ</b>' + alerts.map(function (a) { return '<p>' + esc(a.text) + '</p>'; }).join('') + '</div>';
-    }
 
     // 選んだ日
     if (op.status === 'yes') h += '<section class="d-sec day-sec" id="dDay">' + dayBlockHtml(f, d) + '</section>';
@@ -1476,7 +1529,7 @@
         var cm = coveredMonths(op);
         h += '<p class="lead">日程は月ごとの予定表で公開されています。' +
           (cm.length ? cm.join('・') + 'の予定表の日程を、上に載せています。ほかの月は予定表で確かめてください。' : '日ごとの日程は、予定表で確かめてください。') +
-          (cal ? ' <a href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '') + '</p>';
+          (cal ? ' <a class="nowrap" href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '') + '</p>';
       } else if (!openDays) {
         h += '<p class="lead muted">6週間先までに、原則の日程から出せる枠はありません。</p>';
       }
@@ -1568,6 +1621,7 @@
     page.dataset.date = d;
     setInert();
     page.scrollTop = keep != null ? keep : 0;
+    spyJump();
     var target = opts.focus ? page.querySelector(opts.focus) || (opts.refresh ? $('dDayHead') : null) : null;
     if (target) target.focus({ preventScroll: keep != null });
     else if (!opts.refresh || hadFocus) {
@@ -1575,6 +1629,25 @@
       if (back) back.focus({ preventScroll: true });
     }
     if (!opts.refresh) select(f.id, { fly: !narrow.matches, popup: false });
+  }
+
+  // 節へ飛ぶタブ: 今いる節（貼りついたタブの下の線を越えた最後の節）に下線を付ける
+  var spyFrame = 0;
+  function spyJump() {
+    spyFrame = 0;
+    var page = $('detail');
+    var nav = page.hidden ? null : page.querySelector('.jump');
+    if (!nav) return;
+    var line = nav.getBoundingClientRect().bottom + 12, cur = null;
+    var tabs = nav.querySelectorAll('[data-jump]');
+    tabs.forEach(function (b) {
+      var sec = $(b.dataset.jump);
+      if (sec && sec.getBoundingClientRect().top <= line) cur = b;
+    });
+    tabs.forEach(function (b) {
+      if (b === cur) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
   }
 
   // 詳細の中で日を選ぶ。一覧の日付も合わせ、リンクの日付も替える
@@ -1690,7 +1763,7 @@
     var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button></div><div class="page-body">';
     h += '<h2 class="d-title">自分の記録</h2><p class="d-sub">この端末のブラウザにだけ保存しています。ほかの人には見えません。</p>';
     if (!ME.persistent()) h += '<p class="notice">このブラウザでは保存ができません。閉じると記録は消えます。</p>';
-    h += '<div class="stat"><div><b>' + went.length + '</b><span>行った施設 / ' + FAC.length + '</span></div><div><b>' + logs.length + '</b><span>練習の記録</span></div><div><b>' + thisMonth + '</b><span>今月の練習</span></div></div>';
+    h += '<div class="stat"><div><b>' + went.length + '<small> / ' + FAC.length + '</small></b><span>行った施設</span></div><div><b>' + logs.length + '</b><span>練習の記録</span></div><div><b>' + thisMonth + '</b><span>今月の練習</span></div></div>';
     function flist(ids) {
       if (!ids.length) return '<p class="lead muted">まだありません。</p>';
       return '<ul class="flist">' + ids.map(function (id) {
@@ -1747,7 +1820,7 @@
     if (sy.howToView && sy.howToView.length) h += '<ol class="steps">' + sy.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
     else h += '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
     h += symbolsHtml(sy.symbols);
-    if (safeUrl(sy.url)) h += '<div class="linkrow">' + ext(sy.url, icon('out') + '空き状況を見る（公式）', 'btn primary') + '</div>';
+    if (safeUrl(sy.url)) h += '<div class="linkrow">' + ext(sy.url, icon('out') + '空き状況を見る（公式）', 'btn sub') + '</div>';
     if (safeUrl(sy.manualUrl)) h += '<p class="small">' + ext(sy.manualUrl, '予約システムの操作の手引き（公式）') + (sy.manualNote ? '<br><span class="muted">' + esc(sy.manualNote) + '</span>' : '') + '</p>';
     return h + '<p class="muted small">空きは、予約システムの画面がいちばん新しい情報です。この地図には空きを写していません。</p>';
   }
@@ -1868,7 +1941,7 @@
     FAC.forEach(function (f) { if (f.operatorCity) cities[f.operatorCity] = (cities[f.operatorCity] || 0) + 1; });
     var keys = Object.keys(cities).sort(function (a, b) { return CITY_ORDER.indexOf(a) - CITY_ORDER.indexOf(b); });
     $('cityChecks').innerHTML = keys.map(function (c) {
-      return '<label><input type="checkbox" name="city" value="' + esc(c) + '"' + (state.cities[c] ? ' checked' : '') + '><span>' + esc(c) + ' ' + cities[c] + '</span></label>';
+      return '<label><input type="checkbox" name="city" value="' + esc(c) + '"' + (state.cities[c] ? ' checked' : '') + '><span>' + esc(c) + '<span class="cnt">' + cities[c] + '</span></span></label>';
     }).join('');
     var fees = [[null, '指定なし'], [200, '200円まで'], [300, '300円まで'], [500, '500円まで']];
     $('feeRadios').innerHTML = fees.map(function (x) {
@@ -1936,7 +2009,7 @@
       '<h3>料金</h3><p>大人の個人開放の料金を出しています。時間帯で違う施設は、枠ごとの料金です。市内・市外で違う施設は、絞り込みで住んでいる市町村を選ぶと、その料金で比べます。市内料金にほかの市の人も入る施設や、カードなどが要る施設は「条件あり」と出します。</p>' +
       '<h3>距離</h3><p>現在地からの直線距離です。道のりや時間ではありません。</p>' +
       '<h3>自分の記録</h3><p>行きたい・行った・練習の記録は、この端末のブラウザにだけ保存します。送信はしません。</p>' +
-      '<h3>情報の確認日</h3><p>' + (META.checked ? esc(jpDate(META.checked)) : '—') + '。誤りを見つけたら、施設の詳細の「情報の修正を送る」から知らせてください。</p>' +
+      '<h3>情報の確認日</h3><p>' + (META.checked ? esc(jpRange(META.checked, META.checkedTo)) : '—') + '。誤りを見つけたら、施設の詳細の「情報の修正を送る」から知らせてください。</p>' +
       '<h3>地図</h3><p>地図は OpenFreeMap（© OpenMapTiles、© OpenStreetMap contributors）、位置は国土地理院の住所検索で求めています。</p>';
     $('dlgAbout').showModal();
   }
@@ -2012,6 +2085,13 @@
     var t = e.target.closest('button,[data-open]');
     if (!t) return;
     if (t.hasAttribute('data-close-page')) { closePage(); return; }
+    if (t.dataset.photo) {
+      // 端まで来たら反対の端へ
+      var ps = t.parentNode.querySelector('.photos'), pw = ps.clientWidth, pn = ps.children.length;
+      var pi = (Math.round(ps.scrollLeft / pw) + Number(t.dataset.photo) + pn) % pn;
+      ps.scrollTo({ left: pi * pw, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
     if (t.dataset.jump) {
       var sec = $(t.dataset.jump);
       if (sec) sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
@@ -2094,6 +2174,7 @@
       var r = e.target.closest('.row'); if (r) hoverPin(r.dataset.id, false);
     });
     $('detail').addEventListener('click', onPageClick);
+    $('detail').addEventListener('scroll', function () { if (!spyFrame) spyFrame = requestAnimationFrame(spyJump); }, { passive: true });
     $('me').addEventListener('click', onPageClick);
     $('guide').addEventListener('click', onPageClick);
     $('strip').addEventListener('click', function (e) {

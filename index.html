@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffffff">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=335549a5">
+<link rel="stylesheet" href="css/app.css?v=4f9b1137">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -57,6 +57,9 @@
     </div>
 
     <div class="chips" id="chips">
+      <button class="chip chip-more" id="openFilters" type="button">
+        <svg aria-hidden="true"><use href="#i-sliders"/></svg>絞り込み<span class="chip-count" id="filterCount" hidden></span>
+      </button>
       <div class="seg" role="group" aria-label="時間帯">
         <button class="chip" data-band="am" type="button" aria-pressed="false">午前</button>
         <button class="chip" data-band="pm" type="button" aria-pressed="false">午後</button>
@@ -65,9 +68,6 @@
       <button class="chip" data-toggle="walkIn" type="button" aria-pressed="false">事前予約なし</button>
       <button class="chip" data-toggle="nearStation" type="button" aria-pressed="false">駅から10分以内</button>
       <button class="chip" data-toggle="parking" type="button" aria-pressed="false">駐車場</button>
-      <button class="chip chip-more" id="openFilters" type="button">
-        <svg aria-hidden="true"><use href="#i-sliders"/></svg>絞り込み<span class="chip-count" id="filterCount" hidden></span>
-      </button>
     </div>
   </header>
 
@@ -202,9 +202,9 @@
 
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
 <script src="js/config.js?v=671d94c2"></script>
-<script src="js/data.js?v=f6e8aee3"></script>
+<script src="js/data.js?v=7063e24f"></script>
 <script src="js/schedule.js?v=f47092c2"></script>
 <script src="js/store.js?v=c1ef3a07"></script>
-<script src="js/app.js?v=51ed41b1"></script>
+<script src="js/app.js?v=a48eced2"></script>
 </body>
 </html>
