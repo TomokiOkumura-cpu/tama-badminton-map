@@ -86,7 +86,8 @@
   function closure(f, s) {
     var temp = f.closures || [];
     for (var c = 0; c < temp.length; c++) {
-      if (temp[c] && inRange(temp[c], s)) return { reason: temp[c].note || '臨時休館', sure: true, temporary: true };
+      // regular: 決まった休館日を日付で書いたもの（「祝日の翌日」など、曜日の決まりで書けない日）。臨時とは出さない
+      if (temp[c] && inRange(temp[c], s)) return { reason: temp[c].note || '臨時休館', sure: true, temporary: !temp[c].regular };
     }
     if (f.yearEnd && f.yearEnd.from && f.yearEnd.to) {
       if (inYearEnd(f.yearEnd, s)) return { reason: '年末年始の休館', sure: true };
@@ -289,7 +290,51 @@
     return a < b[1] && z > b[0];
   }
 
+  // 予約の時期。決まりがはっきりした施設だけ、データに構造で持つ（booking.windows か予約システムの windows）。
+  //   先着 firstCome: { monthsBefore: 3, day: 1, time: '8:30' } = 利用日の3か月前の月の1日 8:30 から
+  //                   { daysBefore: 60, time: '9:00' }          = 利用日の60日前の 9:00 から
+  //   抽選 lottery:   { monthsBefore: 4, from: 10, to: 19, result: 20 } = 利用月の4か月前の月の10日〜19日に申込み、20日に結果
+  function addMonths(y, m, k) { var t = y * 12 + (m - 1) + k; return { y: Math.floor(t / 12), m: t % 12 + 1 }; }
+  function lastDay(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+  // 先着: 今（now.date・now.minutes）から見て、予約を受け付けている最後の日と、次に受付が始まる日
+  function firstComeWindow(rule, now) {
+    var t = rule.time ? toMin(rule.time) : 0;
+    if (rule.daysBefore != null) {
+      var started = now.minutes >= t;
+      var until = addDays(now.date, rule.daysBefore - (started ? 0 : 1));
+      return { until: until, nextOpen: started ? addDays(now.date, 1) : now.date, nextOpenTime: rule.time || null, nextFor: addDays(until, 1) };
+    }
+    var p = parts(now.date);
+    // 今月の受付の始まりの日。31日始まりなどは、短い月では末日に寄せる（判定も表示もこの日で）
+    var startDay = Math.min(rule.day, lastDay(p.y, p.m));
+    var opened = p.d > startDay || (p.d === startDay && now.minutes >= t);
+    var last = addMonths(p.y, p.m, rule.monthsBefore - (opened ? 0 : 1));
+    var nx = addMonths(p.y, p.m, opened ? 1 : 0);
+    var nf = addMonths(last.y, last.m, 1);
+    return {
+      until: ymd(last.y, last.m, lastDay(last.y, last.m)),
+      nextOpen: ymd(nx.y, nx.m, Math.min(rule.day, lastDay(nx.y, nx.m))), nextOpenTime: rule.time || null,
+      nextFor: ymd(nf.y, nf.m, 1)
+    };
+  }
+  // 抽選: 受付中か、次の受付の期間と、その抽選で取る利用月
+  function lotteryWindow(rule, now) {
+    var p = parts(now.date), y = p.y, m = p.m, state;
+    // 受付の初日と最終日は、短い月では末日に寄せる（無い日付を出さない）
+    function span(yy, mm) { var ld = lastDay(yy, mm); return [Math.min(rule.from, ld), Math.min(rule.to, ld)]; }
+    var sp = span(y, m);
+    if (p.d < sp[0]) state = 'soon';
+    else if (p.d <= sp[1]) state = 'open';
+    else { var n = addMonths(y, m, 1); y = n.y; m = n.m; sp = span(y, m); state = 'soon'; }
+    var use = addMonths(y, m, rule.monthsBefore);
+    return {
+      state: state, from: ymd(y, m, sp[0]), to: ymd(y, m, sp[1]),
+      result: rule.result ? ymd(y, m, Math.min(rule.result, lastDay(y, m))) : null, useMonth: ymd(use.y, use.m, 1)
+    };
+  }
+
   var api = {
+    firstComeWindow: firstComeWindow, lotteryWindow: lotteryWindow,
     DAY_KEYS: DAY_KEYS, DAY_JA: DAY_JA, DAY_ORDER: DAY_ORDER, HOLIDAYS: HOLIDAYS, HOLIDAY_RANGE: HOLIDAY_RANGE,
     addDays: addDays, weekday: weekday, nthOfMonth: nthOfMonth, diffDays: diffDays, parts: parts, monthOf: monthOf,
     isHoliday: isHoliday, holidayName: holidayName, holidayKnown: holidayKnown, toMin: toMin, tokyoNow: tokyoNow,

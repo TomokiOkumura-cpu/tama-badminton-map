@@ -119,6 +119,8 @@
     maxFee: null,
     minCourts: null,
     openOnly: false,
+    bookOnly: false,
+    acOnly: false,
     includeUnknown: false,
     home: ME.getPref('home') || '',
     sort: 'time',
@@ -151,7 +153,9 @@
     var res = [];
     function tri(v) { return v === true ? true : v === false ? false : null; }
     if (state.toggles.walkIn) res.push(tri(f.openPlay ? f.openPlay.noReservation : null));
-    if (state.toggles.parking) res.push(tri(f.parking ? f.parking.available : null));
+    if (state.toggles.parking) res.push(tri(parkingAvail(f)));
+    if (state.bookOnly) res.push(bookTri(f));
+    if (state.acOnly) { var ac = acState(f); res.push(ac === true || ac === 'mixed' || ac === 'some' ? true : ac === false ? false : null); }
     if (state.toggles.nearStation) {
       var w = f.station && f.station.walkMin;
       res.push(w == null ? null : w <= 10);
@@ -176,6 +180,8 @@
     if (state.maxFee != null) n++;
     if (state.minCourts != null) n++;
     if (state.openOnly) n++;
+    if (state.bookOnly) n++;
+    if (state.acOnly) n++;
     if (state.includeUnknown) n++;
     return n;
   }
@@ -401,7 +407,7 @@
 
   function openPlayLine(f, next) {
     var op = f.openPlay || {};
-    if (op.status === 'no') return '<p class="next muted">バドミントンの個人開放なし' + (f.groupUse && f.groupUse.status === 'yes' ? '（団体で借りられる）' : '') + '</p>';
+    if (op.status === 'no') return '<p class="next muted">バドミントンの個人開放なし' + (bookTri(f) === true ? '（団体で借りられる）' : '') + '</p>';
     if (op.status !== 'yes') return '<p class="next muted">個人開放は未確認</p>';
     var sum = S.summarize(f);
     var h = '<p class="next">個人開放 ' + esc(sum || '');
@@ -423,9 +429,12 @@
       var f = it.f;
       var tags = [];
       var fee = feeText(f);
+      // 今は貸していない施設（工事で休館など）は、一覧でもいちばん前に出す
+      if (bookPaused(f)) tags.push('<span class="tag">団体の貸切は休止中</span>');
       if (fee) tags.push('<span class="tag">' + esc(fee) + '</span>');
       if (f.courtsMax) tags.push('<span class="tag">最大' + f.courtsMax + '面</span>');
       if (f.parking && f.parking.available === true) tags.push('<span class="tag">駐車場あり</span>');
+      if (isBasic(f) && f.kind) tags.push('<span class="tag">' + esc(f.kind) + '</span>');
       tags.push(entryTags(f));
       h += '<button type="button" class="row fcard' + (state.sel === f.id ? ' sel' : '') + '" data-id="' + esc(f.id) + '" data-key="f|' + esc(f.id) + '" data-open="' + esc(f.id) + '">' +
         '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3><p class="meta">' + metaLine(f) + '</p>' +
@@ -791,7 +800,11 @@
     return c && (c.coverage === 'full' || c.coverage === 'partial') ? c.coverage : 'none';
   }
 
+  // 基本の情報だけの施設のページでは、調べていない項目（未確認）の行を出さない
+  var dlHideUnknown = false;
   function dl(rows) {
+    if (dlHideUnknown) rows = rows.filter(function (r) { return !(r[1] == null || r[1] === ''); });
+    if (!rows.length) return '';
     return '<dl class="spec">' + rows.map(function (r) {
       return '<dt>' + esc(r[0]) + '</dt><dd>' + (r[1] == null || r[1] === '' ? '<span class="unk">未確認</span>' : r[1]) + '</dd>';
     }).join('') + '</dl>';
@@ -987,6 +1000,370 @@
   }
 
   // 詳細を開く。opts.refresh は開いている詳細を描き直す（読んでいる位置を保つ）
+  // ---------- 施設の詳細: 写真・空中写真・室・予約 ----------
+  var SYS = DATA.systems || {};
+  var GSI_TILE = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/';
+  var GSI_LIST = 'https://maps.gsi.go.jp/development/ichiran.html';
+  function det(f) { return f.detail || {}; }
+  // 基本の情報だけの施設（場所・バドミントンができること・予約の窓口まで。料金と日程は調べていない）
+  function isBasic(f) { return f.tier === 'basic'; }
+  function sysIdOf(f) { var b = det(f).booking || {}; return b.system && SYS[b.system] ? b.system : null; }
+  // 予約システムの入れ替わりの途中で、ある利用月からは新しいシステムで申し込む施設（booking.nextSystem）
+  // from: 新しいシステムで申し込む分（「2027年4月に使う分から」）、until: 今のシステムで申し込む分（「2027年3月に使う分まで」）
+  function nextSysOf(f) {
+    var n = (det(f).booking || {}).nextSystem;
+    return n && n.id && SYS[n.id] && n.from && n.until ? { id: n.id, from: n.from, until: n.until, note: n.note || '', sy: SYS[n.id] } : null;
+  }
+  function guideButtons(f, sid) {
+    var sy = sid ? SYS[sid] : null, nx = nextSysOf(f);
+    if (!sy && !nx) return '';
+    return '<div class="linkrow">' + (sy ? '<button type="button" class="btn" data-guide="' + esc(sid) + '">' + esc(sy.city) + 'の施設の予約のしかた' + (nx ? '（' + esc(nx.until) + '）' : '') + '</button>' : '') +
+      (nx ? '<button type="button" class="btn" data-guide="' + esc(nx.id) + '">' + esc(nx.sy.city) + 'の新しい予約システムの予約のしかた（' + esc(nx.from) + '）</button>' : '') + '</div>';
+  }
+  // 空き状況を見るのにログインが要るか（sys: 予約システムから申し込む施設か）
+  function loginLine(login, sys) {
+    return login === false ? '空き状況は、ログインしなくても見られます。' + (sys ? 'この予約システムから申し込むときは、利用者登録とログインが要ります。' : '')
+      : login === true ? '空き状況を見るにも、利用者登録とログインが要ります。'
+        : '<span class="unk">空き状況を見るのにログインが要るかは、確かめていません。</span>';
+  }
+  // 予約システムが止まる期間（systems.<id>.outage）。期間が終わったら出さない
+  function outageHtml(sy) {
+    var o = sy && sy.outage;
+    if (!o || !o.text || (o.to && now.date > o.to)) return '';
+    return '<p class="small outage">' + noteHtml(o.text) + '</p>';
+  }
+  function num(n) { return Number(n).toLocaleString('ja-JP'); }
+  function mdJa(s) { var p = S.parts(s); return p.m + '月' + p.d + '日'; }
+  function ext(u, label, cls) {
+    return safeUrl(u) ? '<a' + (cls ? ' class="' + cls + '"' : '') + ' href="' + esc(u) + '" target="_blank" rel="noopener">' + label + '</a>' : '';
+  }
+
+  // 空中写真（国土地理院の地理院タイル）。描いたあとに箱の大きさを測って、見える分のタイルだけ読む
+  function aerialHtml(f, cls) {
+    if (f.lat == null) return '';
+    var gsi = 'https://maps.gsi.go.jp/#18/' + f.lat + '/' + f.lng + '/&base=std&ls=seamlessphoto&disp=1&vs=c1g1j0h0k0l0u0t0z0r0s0m0f1';
+    return '<figure class="aerial' + (cls ? ' ' + cls : '') + '" data-lat="' + f.lat + '" data-lng="' + f.lng + '">' +
+      '<a class="aerial-map" href="' + esc(gsi) + '" target="_blank" rel="noopener" aria-label="空中写真を地理院地図で大きく見る">' +
+      '<span class="aerial-tiles"></span><span class="aerial-pin" aria-hidden="true"></span></a>' +
+      '<figcaption>空中写真（ピンは地図の位置）　出典 ' + ext(GSI_LIST, '地理院タイル') + '</figcaption></figure>';
+  }
+  function fillAerial(root) {
+    root.querySelectorAll('.aerial').forEach(function (fig) {
+      var box = fig.querySelector('.aerial-tiles');
+      if (box && !box.firstChild) drawTiles(fig, box, 18);
+    });
+  }
+  function drawTiles(fig, box, z) {
+    var lat = +fig.dataset.lat, lng = +fig.dataset.lng;
+    var w = box.clientWidth || 360, h = box.clientHeight || 240;
+    var n = Math.pow(2, z), r = lat * Math.PI / 180;
+    var px = (lng + 180) / 360 * n * 256;
+    var py = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n * 256;
+    var x0 = Math.floor((px - w / 2) / 256), x1 = Math.floor((px + w / 2) / 256);
+    var y0 = Math.floor((py - h / 2) / 256), y1 = Math.floor((py + h / 2) / 256);
+    var failed = false;
+    for (var ty = y0; ty <= y1; ty++) {
+      for (var tx = x0; tx <= x1; tx++) {
+        var img = document.createElement('img');
+        img.alt = '';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.style.left = Math.round(tx * 256 - px + w / 2) + 'px';
+        img.style.top = Math.round(ty * 256 - py + h / 2) + 'px';
+        // 細かい写真が無い所は、1段粗い写真で描き直す
+        img.onerror = function () {
+          if (failed || z <= 16) return;
+          failed = true;
+          box.innerHTML = '';
+          drawTiles(fig, box, z - 1);
+        };
+        img.src = GSI_TILE + z + '/' + tx + '/' + ty + '.jpg';
+        box.appendChild(img);
+      }
+    }
+  }
+
+  // 注記の文。中の URL は「公式ページ」「PDF」のリンクにする
+  function noteHtml(t) {
+    t = String(t == null ? '' : t);
+    var out = '', last = 0, re = /https?:\/\/[^\s（）()「」、。，]+/g, m;
+    while ((m = re.exec(t))) {
+      var u = m[0].replace(/[.,;:]+$/, '');
+      // 「〜のページ（URL）」のように名前のあとの括弧にあるときは「開く」、文の中にあるときは「公式ページ」
+      out += esc(t.slice(last, m.index)) + (ext(u, /\.pdf([?#]|$)/i.test(u) ? 'PDF' : t.charAt(m.index - 1) === '（' ? '開く' : '公式ページ') || esc(u));
+      last = m.index + u.length;
+      re.lastIndex = last;
+    }
+    return out + esc(t.slice(last));
+  }
+  // 写真（自由な利用許諾の写真だけ）。無ければ空中写真
+  function licenseJa(s) {
+    return s === 'Public domain' ? 'パブリックドメイン' : s;
+  }
+  function heroHtml(f) {
+    var ph = (f.photos || []).filter(function (p) { return p && p.file; });
+    if (!ph.length) return aerialHtml(f, 'hero');
+    return '<div class="photos hero" tabindex="0" role="group" aria-label="施設の写真 ' + ph.length + '枚">' + ph.map(function (p, i) {
+      var c = p.credit || {};
+      return '<figure class="photo"><img src="' + esc(p.file) + '" width="' + (p.w || 1200) + '" height="' + (p.h || 800) + '" alt="' + esc(p.alt || nameOf(f)) + '"' +
+        (i ? ' loading="lazy"' : '') + ' decoding="async">' +
+        '<figcaption>' + (ph.length > 1 ? '<span class="num">' + (i + 1) + '/' + ph.length + '</span> ' : '') + (p.caption ? esc(p.caption) + '<br>' : '') +
+        '<span class="credit">写真 ' + esc(c.author) + '・' + (safeUrl(c.licenseUrl) ? ext(c.licenseUrl, esc(licenseJa(c.license))) : esc(licenseJa(c.license))) + '・縮小して掲載 ' +
+        ext(c.page, '元の写真') + '</span></figcaption></figure>';
+    }).join('') + '</div>';
+  }
+
+  // 冷暖房: 組み立て（build_data.py）が、利用停止中でない室から求めた値。
+  // true・false・'mixed'（ある室と無い室）・'some'（ある室と分からない室）・null
+  function acState(f) {
+    var v = f.acSummary;
+    return v === true || v === false || v === 'mixed' || v === 'some' ? v : null;
+  }
+  function parkingText(f) {
+    var p = det(f).parking || {};
+    if (p.available === false) return '駐車場なし';
+    if (p.spaces) return '駐車場 ' + p.spaces + '台';
+    if (p.available === true) return '駐車場あり';
+    var o = f.parking || {};
+    return o.available === true ? '駐車場あり' : o.available === false ? '駐車場なし' : null;
+  }
+  function parkingAvail(f) {
+    var p = det(f).parking || {};
+    if (p.available === true || p.available === false) return p.available;
+    if (p.spaces) return true;
+    var o = f.parking || {};
+    return o.available === true || o.available === false ? o.available : null;
+  }
+  // 団体で今予約して借りられるか（組み立てで求めた値。受付を止めている施設は false）
+  function bookTri(f) { return f.bookNow === true ? true : f.bookNow === false ? false : null; }
+  function bookPaused(f) { var b = det(f).booking; return !!(b && b.suspended); }
+  function factsHtml(f) {
+    var op = f.openPlay || {}, out = [];
+    if (op.status === 'yes') out.push(['個人開放あり', ' strong']);
+    if (bookPaused(f)) out.push(['団体の貸切は休止中', '']);
+    else if (bookTri(f) === true) out.push(['団体で予約できる', '']);
+    if (f.courtsMax) out.push(['バドミントン 最大' + f.courtsMax + '面', '']);
+    var ac = acState(f);
+    if (ac === true) out.push(['冷暖房あり', '']);
+    else if (ac === false) out.push(['冷暖房なし', '']);
+    else if (ac === 'mixed') out.push(['冷暖房は室による', '']);
+    else if (ac === 'some') out.push(['冷暖房のある室あり', '']);
+    var pk = parkingText(f);
+    if (pk) out.push([pk, '']);
+    return out.length ? '<ul class="facts">' + out.map(function (x) { return '<li class="tag' + x[1] + '">' + esc(x[0]) + '</li>'; }).join('') + '</ul>' : '';
+  }
+  // コートの数を小さな絵で（並べ方は実際の配置ではない）
+  function courtsHtml(n) {
+    var k = Math.min(n, 16), s = '';
+    for (var i = 0; i < k; i++) s += '<span class="ct"></span>';
+    return '<div class="courts" role="img" aria-label="バドミントン' + n + '面">' + s + (n > k ? '<span class="muted">…</span>' : '') +
+      '<b>バドミントン ' + n + '面</b></div>';
+  }
+  // 料金（市外が「市内の1.5倍」のように書いてあるときは、割り切れる額だけ計算して添える）
+  function feeOutside(u) {
+    var t = u.feeOutside;
+    if (!t) return null;
+    // 料金が1つだけのときに計算する（「午前1,500円・午後2,000円」のように複数あるときは、文のまま出す）
+    var m = /市内(?:料金)?の([0-9.]+)倍/.exec(t), all = String(u.fee || '').match(/[0-9,]+円/g) || [], base = all.length === 1 ? /([0-9,]+)円/.exec(all[0]) : null;
+    if (m && base) {
+      var v = Number(base[1].replace(/,/g, '')) * Number(m[1]);
+      if (v % 100 === 0) return esc(num(v) + '円') + '<br><span class="muted">' + esc(t) + '</span>';
+    }
+    return esc(t);
+  }
+  // 「市内」「町内」「村内」: 市外の料金が書いてあるときだけ、区別の言葉を付ける
+  function areaWords(f) {
+    var c = String(f.operatorCity || ''), k = c.charAt(c.length - 1);
+    k = k === '町' || k === '村' ? k : '市';
+    return [k + '内', k + '外'];
+  }
+  // 借りる単位の表。電話の幅では、行ごとに縦に積む（css の table.units）
+  function unitsHtml(units, f) {
+    var aw = areaWords(f);
+    return '<table class="rules units"><thead><tr><th>借りる単位</th><th>時間</th><th>料金</th></tr></thead><tbody>' + units.map(function (u) {
+      var fo = feeOutside(u);
+      return '<tr><td class="u-name"><b>' + esc(u.room || '') + '</b>' + (u.unit ? '<br>' + esc(u.unit) : '') + (u.courts ? '<br><span class="muted">バドミントン' + u.courts + '面</span>' : '') + '</td>' +
+        '<td class="t" data-label="時間">' + ((u.slots || []).length ? u.slots.map(function (x) { return '<span class="slot">' + esc(x) + '</span>'; }).join(' ') : '<span class="unk">未確認</span>') + '</td>' +
+        '<td class="u-fee" data-label="料金">' + (u.fee ? (fo ? aw[0] + ' ' : '') + esc(u.fee) : '<span class="unk">未確認</span>') + (fo ? '<br>' + aw[1] + ' ' + fo : '') +
+        (u.note ? '<br><span class="muted">' + noteHtml(u.note) + '</span>' : '') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  }
+  // 申し込める時期。決まりが構造で書いてあり、中止・休止の注記が無いときだけ今日から計算する。公式の文はいつも並べる
+  function whenHtml(win, texts, notes) {
+    var out = [];
+    var stop = /中止|休止|停止/.test((notes || []).join(' '));
+    if (win && !stop) {
+      (win.lottery || []).forEach(function (r) {
+        var w = S.lotteryWindow(r, now), um = monthJa(w.useMonth.slice(0, 7));
+        out.push('<li><b>' + esc((r.who ? r.who + 'の' : '') + '抽選') + '</b>' + (w.state === 'open'
+          ? esc(um + 'の分を受け付けています（' + mdJa(w.to) + 'まで' + (w.result ? '、結果は' + mdJa(w.result) : '') + '）')
+          : esc(um + 'の分は ' + mdJa(w.from) + '〜' + mdJa(w.to) + 'に申し込み' + (w.result ? '（結果は' + mdJa(w.result) + '）' : ''))) + '</li>');
+      });
+      (win.firstCome || []).forEach(function (r) {
+        var w = S.firstComeWindow(r, now);
+        out.push('<li><b>' + esc((r.who ? r.who + 'の' : '') + '先着の予約') + '</b>' +
+          esc(mdJa(w.until) + 'の分まで受け付けています（その先は' + mdJa(w.nextOpen) + (w.nextOpenTime ? ' ' + w.nextOpenTime : '') + 'から）') + '</li>');
+      });
+    }
+    var h = out.length ? '<ul class="when">' + out.join('') + '</ul><p class="muted small">今日（' + esc(mdJa(now.date)) + '）から、下の決まりで計算しました。</p>' : '';
+    var rows = texts.filter(function (t) { return t[1]; });
+    if (rows.length) h += dl(rows.map(function (t) { return [t[0], noteHtml(t[1])]; }));
+    return h;
+  }
+  function symbolsHtml(sym) {
+    if (!sym || !sym.length) return '';
+    return '<p class="legend">' + sym.map(function (x) { return '<span><b>' + esc(x.mark) + '</b>' + esc(x.label) + '</span>'; }).join('') + '</p>';
+  }
+  function availHtml(f, sid) {
+    var d = det(f), av = d.availability || {}, sy = sid ? SYS[sid] : null;
+    var url = safeUrl(av.url) || (sy && safeUrl(sy.url));
+    var login = av.loginRequired != null ? av.loginRequired : sy ? sy.loginToView : null;
+    var steps = (av.steps && av.steps.length ? av.steps : null) || (sy && sy.howToView) || null;
+    var nx = nextSysOf(f);
+    var h = '<div class="avail">';
+    // 入れ替わりの途中は、使う日で今のシステムと新しいシステムに分け、ボタン・ログイン・見る手順をそれぞれの下に置く
+    h += '<p class="avail-sys">' + (nx ? '<span class="avail-when">' + esc(nx.until) + '</span>' : '') + (sy ? esc(sy.name) : '予約の窓口') + '</p>';
+    if (url) h += '<a class="btn primary wide" href="' + esc(url) + '" target="_blank" rel="noopener">' + icon('out') + '空き状況を見る（公式）</a>';
+    // 予約システムのない窓口（協議会のページなど）では、申し込みの登録とログインの文を出さない。
+    // 見る画面の URL も無いときは、ログインの文そのものを出さない（注記が窓口を説明する）
+    if (url || sy) {
+      h += '<p class="small">' + loginLine(login, !!sy) + '</p>';
+    } else if (!av.note) {
+      h += '<p class="small unk">空き状況を見る画面は、まだ確かめていません。施設の案内で確かめてください。</p>';
+    }
+    if (steps) h += '<ol class="steps">' + steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    else if (url) h += '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
+    if (sy) h += symbolsHtml(sy.symbols);
+    h += outageHtml(sy);
+    if (av.note) h += '<p class="muted small">' + noteHtml(av.note) + '</p>';
+    if (nx) {
+      var ns = nx.sy;
+      h += '<div class="avail-next"><p class="avail-sys"><span class="avail-when">' + esc(nx.from) + '</span>' + esc(ns.name) + '</p>';
+      if (safeUrl(ns.url)) h += '<a class="btn primary wide" href="' + esc(ns.url) + '" target="_blank" rel="noopener">' + icon('out') + '空き状況を見る（新しいシステム・公式）</a>';
+      if (nx.note) h += '<p class="small">' + noteHtml(nx.note) + '</p>';
+      h += '<p class="small">' + loginLine(ns.loginToView, true) + '</p>';
+      h += ns.howToView && ns.howToView.length ? '<ol class="steps">' + ns.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>'
+        : '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
+      h += symbolsHtml(ns.symbols) + outageHtml(ns) + '</div>';
+    }
+    h += '<p class="muted small">' + (url ? (sy ? '空きは、予約システムの画面がいちばん新しい情報です。' : '空きは、公式の画面がいちばん新しい情報です。') : '') + 'この地図には空きを写していません。</p>';
+    return h + '</div>';
+  }
+  function bookingHtml(f) {
+    var d = det(f), b = d.booking, g = f.groupUse || {};
+    var h = '<section class="d-sec" id="dBook"><h2>予約して借りる</h2>';
+    if (!b) {
+      // 詳細を調べていない施設は、前からの「団体で借りる」の記載
+      if (g.status === 'yes' || g.how || g.fee) {
+        h += dl([
+          ['借り方', g.how ? esc(g.how) : null],
+          ['料金', g.fee ? esc(g.fee) : null],
+          ['申込み', safeUrl(g.url) ? ext(g.url, '申込みの案内を開く') : null]
+        ]);
+      } else if (g.status === 'no') h += '<p class="lead">団体での貸し出しは確認できませんでした。</p>';
+      else h += '<p class="lead unk">未確認</p>';
+      return h + '</section>';
+    }
+    var sid = sysIdOf(f), sy = sid ? SYS[sid] : null;
+    if (b.canBook === 'no') {
+      h += '<p class="lead">団体で予約して借りることはできません。</p>' + (b.note ? '<p class="notice">' + noteHtml(b.note) + '</p>' : '');
+      return h + '</section>';
+    }
+    if (b.suspended) h += '<div class="alert"><b>今は借りられません</b><p>' + noteHtml(b.suspended) + '</p></div>';
+    // 制度として団体で借りられるかが分からない施設（案内どうしがはっきりしない）は、先にそう書く
+    if (b.canBook === 'unknown') h += '<p class="lead unk">団体で予約して借りられるかは、公式の案内でははっきりしません。下の案内を見て、施設に確かめてください。</p>';
+    h += availHtml(f, sid);
+    if (isBasic(f)) {
+      h += '<h3 class="d-h3">手続き</h3>' + dl([
+        ['借りられる団体', b.who ? noteHtml(b.who) : '<span class="unk">施設の案内で確かめてください</span>'],
+        ['利用者登録', b.register ? noteHtml(b.register) : null],
+        ['申し込める時期・料金', safeUrl(b.source || f.url) ? ext(b.source || f.url, '施設の案内を開く') : '<span class="unk">未確認</span>']
+      ]);
+      if (b.note) h += '<p class="notice">' + noteHtml(b.note) + '</p>';
+      return h + guideButtons(f, sid) + '</section>';
+    }
+    var notes = [b.note].concat((b.units || []).map(function (u) { return u.note; }));
+    var when = whenHtml(b.windows || (sy && sy.windows), [
+      ['申込期間', b.period],
+      ['抽選', b.lottery || (sy && sy.lottery)],
+      ['先着', b.firstCome || (sy && sy.firstCome)]
+    ], notes);
+    var nx = nextSysOf(f);
+    // 入れ替わりの途中は、ここに並べる決まりが今のシステムで申し込む分のものだと先に書く（新しいシステムの決まりを今の値で埋めない）
+    var scope = nx ? '<p class="notice small">申し込める時期と手続きは、' + esc(nx.until) + '（' + esc(sy ? sy.name : '今の予約システム') + 'で申し込む分）の決まりです。' +
+      esc(nx.from) + 'は、新しい予約システムの予約のしかたで確かめてください。</p>' : '';
+    // 決まりが1つも無いときは、中身のない見出しを出さない
+    if (when) { h += '<h3 class="d-h3">申し込める時期</h3>' + scope + outageHtml(sy) + when; scope = ''; }
+    if ((b.units || []).length) h += '<h3 class="d-h3">借りる単位と料金</h3>' + unitsHtml(b.units, f);
+    var steps = [
+      // 文の中の URL はリンクにする（noteHtml は URL 以外をエスケープする）
+      ['借りられる団体', b.who ? noteHtml(b.who) : null],
+      ['利用者登録', b.register ? noteHtml(b.register) : sy && sy.register ? noteHtml(sy.register) : null],
+      ['支払い', b.payment ? noteHtml(b.payment) : sy && sy.payment ? noteHtml(sy.payment) : null],
+      ['取消し', b.cancel ? noteHtml(b.cancel) : sy && sy.cancel ? noteHtml(sy.cancel) : null],
+      ['予約の上限', b.limit ? noteHtml(b.limit) : null],
+      ['新しいシステムの登録', nx ? (nx.sy.register ? noteHtml(nx.sy.register) : '<span class="unk">新しい予約システムの予約のしかたで確かめてください</span>') : null]
+    ].filter(function (r) { return r[1] || (r[0] !== '予約の上限' && r[0] !== '新しいシステムの登録'); });
+    // 手続きが1つも分からないときは「未確認」を並べず、表ごと出さない（分かることは下の注記）
+    if (steps.some(function (r) { return r[1]; })) h += '<h3 class="d-h3">手続き</h3>' + scope + dl(steps);
+    if (b.note) h += '<p class="notice">' + noteHtml(b.note) + '</p>';
+    return h + guideButtons(f, sid) + '</section>';
+  }
+  function specHtml(f) {
+    var d = det(f), rooms = d.rooms || [], e = d.equipment || {}, am = d.amenities || {}, p = d.parking || {};
+    var o = f.amenities || {}, op = f.parking || {};
+    var h = '<section class="d-sec" id="dSpec"><h2>施設</h2>';
+    rooms.forEach(function (r) {
+      h += '<div class="room"><h3 class="d-h3">' + esc(r.name) + (r.suspended === true ? ' <span class="tag">利用停止中</span>' : '') + '</h3>' + (r.badmintonCourts ? courtsHtml(r.badmintonCourts) : '');
+      var rows = [['広さ', r.areaM2 ? esc(num(r.areaM2) + '㎡' + (r.size ? '（' + r.size + '）' : '')) : r.size ? esc(r.size) : null],
+        ['冷暖房', (r.ac === true ? 'あり' : r.ac === false ? 'なし' : r.acNote ? '' : null) == null ? null
+          : esc(r.ac === true ? 'あり' : r.ac === false ? 'なし' : '') + (r.acNote ? (r.ac != null ? '<br>' : '') + '<span class="muted">' + esc(r.acNote) + '</span>' : '')]];
+      if (r.ceilingM) rows.push(['天井の高さ', esc(r.ceilingM + 'm')]);
+      if (r.floor) rows.push([/階/.test(r.floor) ? '所在階' : '床', esc(r.floor)]);
+      if (r.uses) rows.push(['できること', esc(r.uses)]);
+      if (r.note) rows.push(['補足', noteHtml(r.note)]);
+      h += dl(rows) + '</div>';
+    });
+    if (!rooms.length) {
+      h += dl([
+        ['コート', f.courtsMax ? '最大' + f.courtsMax + '面' + (f.courtsNote ? '<br><span class="muted">' + esc(f.courtsNote) + '</span>' : '') + '<br><span class="muted">その日に開放する面数とは限りません</span>'
+          : f.courtsNote ? esc(f.courtsNote) : null],
+        ['冷暖房', o.ac === true ? 'あり' : o.ac === false ? 'なし' : null]
+      ]);
+    }
+    function yn(v, old) { var x = v != null ? v : old; return x === true ? 'あり' : x === false ? 'なし' : null; }
+    var eq = [];
+    if (e.nets || e.posts) eq.push(['ネット・支柱', esc([e.nets, e.posts].filter(Boolean).join('、'))]);
+    if (e.shuttles) eq.push(['シャトル', esc(e.shuttles)]);
+    if (e.rackets) eq.push(['ラケット', esc(e.rackets)]);
+    if (e.note) eq.push(['用具の補足', noteHtml(e.note)]);
+    var seats = am.seats != null && am.seats !== '' ? esc(String(am.seats)) : null;
+    var eqh = dl(eq.concat([
+      ['更衣室', yn(am.lockerRoom)],
+      ['シャワー', yn(am.showers, o.shower)],
+      ['ロッカー', yn(am.lockers, o.lockers)]
+    ]).concat(seats ? [['観覧席', seats]] : []).concat(am.note ? [['補足', noteHtml(am.note)]] : []).concat([
+      ['駐車場', p.available != null || p.spaces ? esc((p.available === false ? 'なし' : p.spaces ? p.spaces + '台' : 'あり') + (p.fee ? '（' + p.fee + '）' : '')) + (p.note ? '<br><span class="muted">' + noteHtml(p.note) + '</span>' : '')
+        : op.available != null ? (op.available ? 'あり' : 'なし') + (op.note ? '<br><span class="muted">' + noteHtml(op.note) + '</span>' : '') : null],
+      ['開館時間', f.hours ? esc(f.hours) : null],
+      ['休館日', f.closed ? esc(f.closed) + (f.closures || []).filter(function (c) { return c && !c.regular && (!c.to || c.to >= now.date); }).map(function (c) {
+        return '<br><span class="muted">臨時: ' + esc((c.from ? md(c.from) : '') + (c.to && c.to !== c.from ? '〜' + md(c.to) : '')) + ' ' + esc(c.note || '') + '</span>';
+      }).join('') : null]
+    ]));
+    if (eqh) h += '<h3 class="d-h3">設備</h3>' + eqh;
+    if (safeUrl(d.photosPage)) h += '<div class="linkrow">' + ext(d.photosPage, icon('out') + '公式ページの写真を見る', 'btn') + '</div>';
+    return h + '</section>';
+  }
+  // 詳細の出典（室・予約などのブロックごとの URL）を、前からの出典に重ならないように足す
+  function detailSources(f, have) {
+    var d = det(f), out = [];
+    var label = { rooms: '室の広さ・面数の案内', equipment: '用具の案内', amenities: '設備の案内', parking: '駐車場の案内', booking: '予約と料金の案内', availability: '空き状況の見方の案内' };
+    function add(u, l) { if (safeUrl(u) && have.indexOf(u) < 0) { have.push(u); out.push({ url: u, label: l }); } }
+    (d.rooms || []).forEach(function (r) { add(r.source, label.rooms); });
+    ['booking', 'availability', 'equipment', 'amenities', 'parking'].forEach(function (k) { if (d[k]) add(d[k].source, label[k]); });
+    return out;
+  }
+
   function openDetail(id, date, opts) {
     opts = opts || {};
     var f = BY[id];
@@ -1006,14 +1383,28 @@
     }
     var op = f.openPlay || {};
     var g = f.groupUse || {};
+    dlHideUnknown = isBasic(f);
     var cal = calendarLink(f, d);
     var cst = calState(f, d);
     var mJa = monthJa(S.monthOf(d));
     var src = safeUrl(op.source) || safeUrl(f.url);
     var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button></div><div class="page-body">';
+    var hasPhoto = (f.photos || []).some(function (p) { return p && p.file; });
+    h += heroHtml(f);
     h += '<h2 class="d-title">' + esc(nameOf(f)) + '</h2>';
     if (f.shortName && f.shortName !== f.name) h += '<p class="d-official">正式名 ' + esc(f.name) + '</p>';
-    h += '<p class="d-sub">' + metaLine(f) + '</p>';
+    h += '<p class="d-sub">' + metaLine(f) + (f.kind ? ' · ' + esc(f.kind) : '') + '</p>';
+    h += factsHtml(f);
+    if (isBasic(f)) h += '<p class="notice">' + (f.kind ? esc(f.kind) + 'です。' : '') + 'この施設は、場所・バドミントンができること・予約の窓口までを載せています。料金と申し込める時期は、施設の案内で確かめてください。</p>';
+    // このページの中の節へ飛ぶ（ページの #f= は変えない）
+    var jumps = [];
+    if (op.status === 'yes') jumps.push(['dDay', '個人開放']);
+    jumps.push(['dBook', '予約']);
+    jumps.push(['dSpec', '施設']);
+    jumps.push(['dAccess', 'アクセス']);
+    h += '<nav class="jump" aria-label="このページの節">' + jumps.map(function (j) {
+      return '<button type="button" class="chip" data-jump="' + j[0] + '">' + esc(j[1]) + '</button>';
+    }).join('') + '</nav>';
 
     // 自分の印
     var w = ME.isWant(f.id), v = ME.isWent(f.id);
@@ -1041,9 +1432,9 @@
       var hasCals = (op.calendars || []).some(function (c) { return c && safeUrl(c.url); });
       var calHtml = cal ? '<a href="' + esc(cal.url) + '" target="_blank" rel="noopener">' + esc(cal.label || '個人開放の予定表') + '</a>'
         : src ? '<a href="' + esc(src) + '" target="_blank" rel="noopener">公式ページ</a>' : '';
-      if (!hasCals) calHtml += (calHtml ? '<br>' : '') + '<span class="muted">月ごとの予定表へのリンクは見つかっていません</span>';
-      else calHtml += (calHtml ? '<br>' : '') + '<span class="muted">' + esc(mJa + (cst === 'full' ? 'の予定表の休みと変更は、日程に入れてあります'
-        : cst === 'partial' ? 'の予定表は、一部だけ日程に入れてあります' : 'の予定表は、まだ日程に入れていません')) + '</span>';
+      if (!hasCals) calHtml += (calHtml ? '<br>' : '') + '<span class="muted">月ごとの予定表は、公式ページで確かめてください</span>';
+      else calHtml += (calHtml ? '<br>' : '') + '<span class="muted">' + esc(mJa + (cst === 'full' ? 'の予定表にある休み・変更を、この日程に反映しています'
+        : cst === 'partial' ? 'の予定表の休み・変更は、一部だけこの日程に反映しています。行く前に予定表で確かめてください' : 'の休み・変更は、この日程に反映していません。行く前に予定表で確かめてください')) + '</span>';
       if (others.length) {
         calHtml += '<br><span class="muted">ほかの月 </span>' + others.map(function (c) {
           return '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(monthJa(c.month) + 'の予定表' + (c.month < S.monthOf(d) ? '（参考）' : '')) + '</a>';
@@ -1064,7 +1455,7 @@
       h += dl(pre);
       h += '<p class="notice">大会・教室などで個人開放が無い日があります。<b>行く日の予定表</b>を公式ページで確かめてください。</p>';
     } else if (op.status === 'no') {
-      h += '<p class="lead">バドミントンの個人開放は、公式ページでは確認できませんでした。' + (g.status === 'yes' ? '団体でコートを借りることはできます。' : '') +
+      h += '<p class="lead">バドミントンの個人開放はありません。' + (bookTri(f) === true ? '団体でコートを借りることはできます。' : '') +
         (op.statusNote ? '<br><span class="muted">' + esc(op.statusNote) + '</span>' : '') + '</p>';
       if (f.publicNote) h += '<p class="notice">' + esc(f.publicNote) + '</p>';
     } else {
@@ -1084,16 +1475,20 @@
       if (op.calendarOnly) {
         var cm = coveredMonths(op);
         h += '<p class="lead">日程は月ごとの予定表で公開されています。' +
-          (cm.length ? cm.join('・') + 'の予定表は日程に入れてあります。ほかの月は予定表で確かめてください。' : 'この地図には、まだ日ごとの日程を入れていません。') +
+          (cm.length ? cm.join('・') + 'の予定表の日程を、上に載せています。ほかの月は予定表で確かめてください。' : '日ごとの日程は、予定表で確かめてください。') +
           (cal ? ' <a href="' + esc(cal.url) + '" target="_blank" rel="noopener">予定表を開く</a>' : '') + '</p>';
       } else if (!openDays) {
         h += '<p class="lead muted">6週間先までに、原則の日程から出せる枠はありません。</p>';
       }
       if ((op.sessions || []).length) {
-        h += '<table class="rules"><thead><tr><th>原則の曜日</th><th>時間</th><th>場所</th></tr></thead><tbody>' +
+        var sn = op.sessions.map(function (r) { return r.note || ''; });
+        var oneNote = sn[0] && sn.every(function (x) { return x === sn[0]; }) ? sn[0] : null;
+        h += '<table class="rules sess"><thead><tr><th>原則の曜日</th><th>時間</th><th>場所</th></tr></thead><tbody>' +
           op.sessions.map(function (r) {
-            return '<tr><td>' + esc(daysLabel(r)) + (r.note ? '<br><span class="muted">' + esc(r.note) + '</span>' : '') + '</td><td class="t">' + esc((r.start || '') + '〜' + (r.end || '')) + '</td><td>' + esc(r.room || '') + '</td></tr>';
-          }).join('') + '</tbody></table>';
+            var sub = !oneNote && r.note;
+            return '<tr' + (sub ? ' class="has-sub"' : '') + '><td>' + esc(daysLabel(r)) + '</td><td class="t">' + esc((r.start || '') + '〜' + (r.end || '')) + '</td><td class="p">' + esc(r.room || '') + '</td></tr>' +
+              (sub ? '<tr class="sub"><td colspan="3"><span class="muted">' + noteHtml(r.note) + '</span></td></tr>' : '');
+          }).join('') + '</tbody></table>' + (oneNote ? '<p class="muted small">' + noteHtml(oneNote) + '</p>' : '');
       }
       var ex = [];
       if (op.holidays === 'no') ex.push('祝日は個人開放なし');
@@ -1105,42 +1500,15 @@
       h += '</section>';
     }
 
-    // 団体で借りる
-    h += '<section class="d-sec"><h2>団体で借りる</h2>';
-    if (g.status === 'yes' || g.how || g.fee) {
-      h += dl([
-        ['借り方', g.how ? esc(g.how) : null],
-        ['料金', g.fee ? esc(g.fee) : null],
-        ['申込み', safeUrl(g.url) ? '<a href="' + esc(g.url) + '" target="_blank" rel="noopener">申込みの案内を開く</a>' : null]
-      ]);
-    } else if (g.status === 'no') {
-      h += '<p class="lead">団体での貸し出しは確認できませんでした。</p>';
-    } else {
-      h += '<p class="lead unk">未確認</p>';
-    }
-    h += '</section>';
-
-    // 施設
-    var am = f.amenities || {};
-    var amen = [];
-    if (am.ac === true) amen.push('冷暖房');
-    if (am.shower === true) amen.push('シャワー');
-    if (am.lockers === true) amen.push('ロッカー');
-    h += '<section class="d-sec"><h2>施設</h2>' + dl([
-      ['コート', f.courtsMax ? '最大' + f.courtsMax + '面' + (f.courtsNote ? '<br><span class="muted">' + esc(f.courtsNote) + '</span>' : '') + '<br><span class="muted">その日に開放する面数とは限りません</span>' : (f.courtsNote ? esc(f.courtsNote) : null)],
-      ['開館時間', f.hours ? esc(f.hours) : null],
-      ['休館日', f.closed ? esc(f.closed) + (f.closures || []).filter(function (c) { return c && (!c.to || c.to >= now.date); }).map(function (c) {
-        return '<br><span class="muted">臨時: ' + esc((c.from ? md(c.from) : '') + (c.to && c.to !== c.from ? '〜' + md(c.to) : '')) + ' ' + esc(c.note || '') + '</span>';
-      }).join('') : null],
-      ['駐車場', f.parking && f.parking.available != null ? (f.parking.available ? 'あり' : 'なし') + (f.parking.note ? '（' + esc(f.parking.note) + '）' : '') : null],
-      ['設備', amen.length ? esc(amen.join('・')) : null]
-    ]) + '</section>';
+    // 予約して借りる・施設（室・設備）
+    h += bookingHtml(f);
+    h += specHtml(f);
 
     // アクセス
     var gm = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent((f.lat != null ? f.lat + ',' + f.lng : f.address || f.name));
     var gr = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent((f.lat != null ? f.lat + ',' + f.lng : f.address || f.name));
     var am2 = 'https://maps.apple.com/?q=' + encodeURIComponent(nameOf(f)) + (f.lat != null ? '&ll=' + f.lat + ',' + f.lng : '&address=' + encodeURIComponent(f.address || ''));
-    h += '<section class="d-sec"><h2>アクセス</h2>' + dl([
+    h += '<section class="d-sec" id="dAccess"><h2>アクセス</h2>' + (hasPhoto ? aerialHtml(f, 'inset') : '') + dl([
       ['住所', f.address ? esc(f.address) : null],
       ['最寄り駅', f.station && f.station.name ? esc(stationText(f)) + (f.station.lines && f.station.lines.length ? '<br><span class="muted">' + esc(f.station.lines.join('・')) + '</span>' : '') : null],
       ['バス', f.busNote ? esc(f.busNote) : null]
@@ -1154,16 +1522,25 @@
     var srcs = (f.sources || []).filter(function (s) { return safeUrl(s.url); });
     h += '<section class="d-sec"><h2>情報の出典</h2>';
     if (safeUrl(f.url)) h += '<p class="lead"><a href="' + esc(f.url) + '" target="_blank" rel="noopener">施設の公式ページ</a></p>';
-    h += '<ul class="sources">' + srcs.map(function (s) {
+    var have = srcs.map(function (s) { return s.url; }).concat([f.url]);
+    h += '<ul class="sources">' + srcs.concat(detailSources(f, have)).map(function (s) {
       return '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.label || s.url) + '</a>' +
         (s.updated ? ' <span class="muted">ページの更新 ' + esc(s.updated) + '</span>' : '') + '</li>';
     }).join('') + '</ul>';
+    // 写真と空中写真の出典
+    var credits = (f.photos || []).filter(function (p) { return p && p.file && p.credit; }).map(function (p) {
+      var c = p.credit;
+      return '<li>写真 ' + esc(c.author) + '「' + ext(c.page, esc(c.title || '元の写真')) + '」' +
+        (safeUrl(c.licenseUrl) ? ext(c.licenseUrl, esc(licenseJa(c.license))) : esc(licenseJa(c.license))) + '（Wikimedia Commons。縮小して掲載）</li>';
+    });
+    if (f.lat != null) credits.push('<li>空中写真 ' + ext(GSI_LIST, '国土地理院（地理院タイル）') + '</li>');
+    if (credits.length) h += '<ul class="sources credits">' + credits.join('') + '</ul>';
     var chk = (op.checked || f.checked);
     if (chk) {
       var age = S.diffDays(chk, now.date);
-      h += '<p class="notice">' + esc(jpDate(chk)) + 'に公式ページの記載を確かめました（原則の日程・料金・参加のしかた）。' +
+      h += '<p class="notice">' + esc(jpDate(chk)) + 'に公式ページの記載を確かめました（' + (isBasic(f) ? '場所・バドミントンができること・予約の窓口' : '原則の日程・料金・参加のしかた') + '）。' +
         (age > 60 ? '<br><b>確かめてから2か月以上たっています。</b>' : '') +
-        (op.status === 'yes' ? ' ' + esc(mJa + 'の予定表は' + (cst === 'full' ? '読み込み済みです。' : cst === 'partial' ? '一部だけ読み込んでいます。' : 'まだ読み込んでいません。')) : '') + '</p>';
+        (op.status === 'yes' ? ' ' + esc(mJa + (cst === 'full' ? 'の予定表にある休み・変更を、日程に反映しています。' : cst === 'partial' ? 'の予定表の休み・変更は、一部だけ日程に反映しています。' : 'の休み・変更は、日程に反映していません。')) : '') + '</p>';
     }
     h += '<div class="linkrow"><button type="button" class="btn" data-report="' + esc(f.id) + '">情報の修正を送る</button></div></section>';
 
@@ -1181,10 +1558,12 @@
     }
     h += '<div class="linkrow"><button type="button" class="btn" data-log="' + esc(f.id) + '">' + icon('note') + '練習を記録</button></div></section>';
     h += '</div>';
+    dlHideUnknown = false;
 
     page.innerHTML = h;
     if (moreWas != null) restoreMore(moreWas);
     page.hidden = false;
+    fillAerial(page);
     page.dataset.id = f.id;
     page.dataset.date = d;
     setInert();
@@ -1275,10 +1654,12 @@
 
   // 詳細・自分の記録を開いている間は、後ろの検索・一覧（電話では地図も）を操作できなくする
   function setInert() {
-    var open = !$('detail').hidden || !$('me').hidden;
+    var open = !$('detail').hidden || !$('me').hidden || !$('guide').hidden;
     $('top').inert = open;
     $('sheet').inert = open;
     $('mapwrap').inert = open && narrow.matches;
+    // 予約のしかたは詳細の上に重ねて開くので、その間は下の詳細も操作できなくする
+    $('detail').inert = !$('guide').hidden;
   }
 
   function closeDetail() {
@@ -1356,6 +1737,90 @@
     var t = lastFocus; lastFocus = null;
     if (t && t.focus && document.contains(t)) t.focus();
   }
+  // ---------- 予約のしかた（予約システムごと。#g= だけなら市町村の一覧） ----------
+  var guideFrom = null;
+  function cityRank(c) { var i = CITY_ORDER.indexOf(c); return i < 0 ? 99 : i; }
+  // 新しいシステムのページにも、ある利用月からそのシステムで申し込む施設を並べる
+  function sysFacilities(sid) { return FAC.filter(function (f) { var nx = nextSysOf(f); return sysIdOf(f) === sid || (nx && nx.id === sid); }); }
+  function guideAvailHtml(sy) {
+    var h = '<p class="lead">' + loginLine(sy.loginToView, true) + '</p>' + outageHtml(sy);
+    if (sy.howToView && sy.howToView.length) h += '<ol class="steps">' + sy.howToView.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    else h += '<p class="small muted">画面での操作の手順は、まだ確かめていません。</p>';
+    h += symbolsHtml(sy.symbols);
+    if (safeUrl(sy.url)) h += '<div class="linkrow">' + ext(sy.url, icon('out') + '空き状況を見る（公式）', 'btn primary') + '</div>';
+    if (safeUrl(sy.manualUrl)) h += '<p class="small">' + ext(sy.manualUrl, '予約システムの操作の手引き（公式）') + (sy.manualNote ? '<br><span class="muted">' + esc(sy.manualNote) + '</span>' : '') + '</p>';
+    return h + '<p class="muted small">空きは、予約システムの画面がいちばん新しい情報です。この地図には空きを写していません。</p>';
+  }
+  function openGuide(sid) {
+    var page = $('guide');
+    var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '戻る</button></div><div class="page-body">';
+    if (!sid) {
+      var ids = Object.keys(SYS).sort(function (a, b) { return cityRank(SYS[a].city) - cityRank(SYS[b].city) || cmp(a, b); });
+      if (!ids.length) return false;
+      h += '<h2 class="d-title">施設の予約のしかた</h2><p class="d-sub">団体で体育館を借りるときの、市町村ごとの予約システムと決まりです。</p>';
+      h += '<ul class="flist">' + ids.map(function (k) {
+        var sy = SYS[k], n = sysFacilities(k).length;
+        return '<li><button type="button" data-guide="' + esc(k) + '"><b>' + esc(sy.city) + '</b><span>' + esc(sy.name) + (n ? ' · この地図の施設 ' + n : '') + '</span></button></li>';
+      }).join('') + '</ul>';
+    } else {
+      var sy = SYS[sid];
+      if (!sy) return false;
+      var facs = sysFacilities(sid);
+      h += '<h2 class="d-title">' + esc(sy.city) + 'の施設の予約のしかた</h2><p class="d-sub">' + esc(sy.name) + '</p>';
+      if (safeUrl(sy.url)) h += '<div class="linkrow">' + ext(sy.url, icon('out') + '予約システムを開く', 'btn primary') + '</div>';
+      // 予約システムの入れ替わり（施設の nextSystem から）。使う日でどちらのシステムかを書き、もう一方の予約のしかたへ
+      var moves = [];
+      FAC.forEach(function (f) {
+        var nx = nextSysOf(f), cur = sysIdOf(f);
+        if (!nx || !cur || (cur !== sid && nx.id !== sid)) return;
+        if (!moves.some(function (m) { return m.cur === cur && m.nx.id === nx.id && m.nx.from === nx.from; })) moves.push({ cur: cur, nx: nx });
+      });
+      moves.forEach(function (m) {
+        var old = SYS[m.cur], mine = m.cur === sid;
+        h += '<p class="notice">' + esc(mine ? m.nx.until + 'は、この予約システムで申し込みます。' + m.nx.from + 'は、' + m.nx.sy.name + 'で申し込みます。'
+          : m.nx.from + 'は、この予約システムで申し込みます。' + m.nx.until + 'は、' + old.name + 'で申し込みます。') + '</p>' +
+          '<div class="linkrow"><button type="button" class="btn" data-guide="' + esc(mine ? m.nx.id : m.cur) + '">' + (mine ? '新しい予約システムの予約のしかた' : '今の予約システムの予約のしかた') + '</button></div>';
+      });
+      var flow = [['利用者登録', sy.register], ['抽選', sy.lottery], ['先着の予約', sy.firstCome], ['支払い', sy.payment], ['取消し', sy.cancel]];
+      var full = facs.filter(function (f) { return !isBasic(f); }), nBasic = facs.length - full.length;
+      var scope = nBasic ? '<p class="notice">' + (full.length ? 'この流れは、' + esc(full.map(nameOf).join('・')) + 'の案内で確かめた決まりです。' : '') +
+        'この地図のほかの' + nBasic + '施設は、決まりが違うことがあるので、施設ごとの案内で確かめてください。</p>' : '';
+      h += '<section class="d-sec"><h2>予約の流れ</h2>' + scope + '<ol class="flow">' + flow.map(function (x) {
+        return '<li><b>' + esc(x[0]) + '</b><p>' + (x[1] ? noteHtml(x[1]) : '<span class="unk">公式の案内では確かめていません</span>') + '</p></li>';
+      }).join('') + '</ol>' + (sy.windows ? whenHtml(sy.windows, [], [sy.note]) : '') +
+        (sy.note ? '<p class="notice">' + noteHtml(sy.note) + '</p>' : '') +
+        '<p class="muted small">施設ごとに決まりが違うことがあります。施設のページの「予約して借りる」も見てください。</p></section>';
+      h += '<section class="d-sec"><h2>空き状況の見方</h2>' + guideAvailHtml(sy) + '</section>';
+      h += '<section class="d-sec"><h2>この地図の施設<small>' + facs.length + '</small></h2>' + (facs.length ? '<ul class="flist">' + facs.map(function (f) {
+        return '<li><button type="button" data-open="' + esc(f.id) + '"><b>' + esc(nameOf(f)) + '</b><span>' + esc(cityOf(f)) +
+          (isBasic(f) && f.kind ? ' · ' + esc(f.kind) : '') + ((f.openPlay || {}).status === 'yes' ? ' · 個人開放あり' : '') + (f.courtsMax ? ' · 最大' + f.courtsMax + '面' : '') + '</span></button></li>';
+      }).join('') + '</ul>' : '<p class="lead muted">この地図に載せている施設はありません。</p>') + '</section>';
+      var srcs = (sy.sources || []).filter(function (x) { return safeUrl(x.url); });
+      h += '<section class="d-sec"><h2>情報の出典</h2><ul class="sources">' + srcs.map(function (x) {
+        return '<li>' + ext(x.url, esc(x.label || x.url)) + '</li>';
+      }).join('') + (safeUrl(sy.termsUrl) ? '<li>' + ext(sy.termsUrl, '予約システムの利用規約') + '</li>' : '') + '</ul>' +
+        (sy.checked ? '<p class="notice">' + esc(jpDate(sy.checked)) + 'に公式の案内を確かめました。</p>' : '') + '</section>';
+      h += '<div class="linkrow"><button type="button" class="btn" data-guide="">ほかの市町村の予約のしかた</button></div>';
+    }
+    h += '</div>';
+    page.innerHTML = h;
+    page.hidden = false;
+    page.scrollTop = 0;
+    setInert();
+    var back = page.querySelector('[data-close-page]');
+    if (back) back.focus({ preventScroll: true });
+    return true;
+  }
+  function closeGuide() {
+    var page = $('guide');
+    if (page.hidden) return;
+    page.hidden = true;
+    page.innerHTML = '';
+    setInert();
+    var t = guideFrom; guideFrom = null;
+    if (t && t.focus && document.contains(t)) t.focus({ preventScroll: true });
+  }
+
   function exportMe() {
     var blob = new Blob([ME.exportJSON()], { type: 'application/json' });
     var a = document.createElement('a');
@@ -1417,6 +1882,8 @@
     }).join('') + '<p class="hint" style="flex-basis:100%">施設の最大の面数です。個人開放の日に全部の面を使えるとは限りません。</p>';
     var form = $('filtersForm');
     form.openOnly.checked = state.openOnly;
+    form.bookOnly.checked = state.bookOnly;
+    form.acOnly.checked = state.acOnly;
     if (!form.includeUnknown) {
       var lab = document.createElement('label');
       lab.className = 'check';
@@ -1435,6 +1902,8 @@
     var c = form.querySelector('input[name="courts"]:checked');
     state.minCourts = c && c.value ? +c.value : null;
     state.openOnly = form.openOnly.checked;
+    state.bookOnly = form.bookOnly.checked;
+    state.acOnly = form.acOnly.checked;
     state.includeUnknown = form.includeUnknown.checked;
     state.home = form.home.value;
     ME.setPref('home', state.home);
@@ -1445,7 +1914,7 @@
     state.q = ''; $('q').value = '';
     state.band = null;
     state.toggles = { walkIn: false, nearStation: false, parking: false };
-    state.cities = {}; state.maxFee = null; state.minCourts = null; state.openOnly = false; state.includeUnknown = false;
+    state.cities = {}; state.maxFee = null; state.minCourts = null; state.openOnly = false; state.bookOnly = false; state.acOnly = false; state.includeUnknown = false;
     render();
   }
 
@@ -1455,9 +1924,9 @@
     var n = Object.keys(cities).length;
     $('aboutBody').innerHTML =
       '<p>多摩地区の公共の体育館で、バドミントンができる日時・料金・場所を、市町村の公式ページから集めて並べています。</p>' +
-      '<h3>載せている施設</h3><p>' + FAC.length + '施設（' + n + '市町村）。市町村の主な体育館で、多摩地区のすべての体育館ではありません。学校の体育館の開放は載せていません。個人開放が無い施設や、個人開放を公式ページで確かめられなかった施設も、場所が分かるように載せています。</p>' +
+      '<h3>載せている施設</h3><p>' + FAC.length + '施設（' + n + '市町村）。市町村の主な体育館で、多摩地区のすべての体育館ではありません。学校の体育館の開放は載せていません。個人開放が無い施設や、個人開放があるか分からない施設も、場所が分かるように載せています。</p>' +
       '<h3>日程の見方</h3><ul><li><b>原則の日程</b>: 公式ページの「毎週金曜 16:30〜21:30」のような決まりから出した日時です。大会・教室で休みになる日があります。</li>' +
-      '<li><b>予定表で確認</b>: その月の予定表を読んで、休みや変更を入れ終えた日時です。</li>' +
+      '<li><b>予定表で確認</b>: その月の予定表にある休み・変更を反映した日時です。</li>' +
       '<li><b>随時</b>: 決まった時間内なら、いつ入ってもよい施設です。大会・教室などの時間は使えません。</li>' +
       '<li><b>件数</b>: 個人開放の枠の数です。入れ替え制の施設は、区分ごとに1件と数えます。</li>' +
       '<li><b>実施を確認</b>: 工事や案内の食い違いで、開放があるか分からない枠です。行く前に施設に確かめてください。</li>' +
@@ -1543,6 +2012,12 @@
     var t = e.target.closest('button,[data-open]');
     if (!t) return;
     if (t.hasAttribute('data-close-page')) { closePage(); return; }
+    if (t.dataset.jump) {
+      var sec = $(t.dataset.jump);
+      if (sec) sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      return;
+    }
+    if (t.dataset.guide != null) { guideFrom = t; go('g=' + encodeURIComponent(t.dataset.guide)); return; }
     if (t.dataset.open) { lastFocus = t; lastKey = null; go('f=' + encodeURIComponent(t.dataset.open)); return; }
     if (t.dataset.day) { pickDay(t.dataset.day); return; }
     var dd = $('detail').dataset.date;
@@ -1587,9 +2062,11 @@
     var h = location.hash.replace(/^#/, '');
     if (h === routed) return;
     routed = h;
-    if (h === 'me') { closeDetail(); openMe(); return; }
+    if (h === 'me') { closeGuide(); closeDetail(); openMe(); return; }
     closeMe();
     var p = new URLSearchParams(h);
+    if (p.has('g') && openGuide(p.get('g'))) return;
+    closeGuide();
     var d = p.get('d');
     if (okDate(d) && state.date !== d) { state.date = d; state.view = 'sessions'; render(); }
     var id = p.get('f');
@@ -1600,6 +2077,8 @@
       history.replaceState(history.state, '', '#' + routed);
     }
     if (id && BY[id]) {
+      var cur = $('detail');
+      if (!cur.hidden && cur.dataset.id === id && (d === null || d === cur.dataset.date)) return;
       if (!lastKey && history.state && history.state.key) lastKey = history.state.key;
       openDetail(id, d);
     } else closeDetail();
@@ -1616,6 +2095,7 @@
     });
     $('detail').addEventListener('click', onPageClick);
     $('me').addEventListener('click', onPageClick);
+    $('guide').addEventListener('click', onPageClick);
     $('strip').addEventListener('click', function (e) {
       var b = e.target.closest('[data-date]'); if (!b) return;
       state.date = b.dataset.date; render();
@@ -1645,6 +2125,8 @@
       form.querySelectorAll('input[name="fee"]')[0].checked = true;
       form.querySelectorAll('input[name="courts"]')[0].checked = true;
       form.openOnly.checked = false;
+      form.bookOnly.checked = false;
+      form.acOnly.checked = false;
       form.includeUnknown.checked = false;
     });
     $('locate').addEventListener('click', function () { locate(false); });
@@ -1683,7 +2165,7 @@
     window.addEventListener('popstate', route);
     narrow.addEventListener('change', function () { applyPadding(); setInert(); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]') && (!$('detail').hidden || !$('me').hidden)) closePage();
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]') && (!$('detail').hidden || !$('me').hidden || !$('guide').hidden)) closePage();
     });
     // 時刻が進んだら、今日・開催中・終了を直す
     function tick() {

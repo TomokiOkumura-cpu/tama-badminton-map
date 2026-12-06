@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffffff">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=335549a5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -100,6 +100,7 @@
 
   <section class="page" id="detail" hidden aria-label="施設の詳細"></section>
   <section class="page" id="me" hidden aria-label="自分の記録"></section>
+  <section class="page" id="guide" hidden aria-label="施設の予約のしかた"></section>
 </div>
 
 <dialog class="dlg" id="dlgFilters" aria-labelledby="dlgFiltersTitle">
@@ -123,6 +124,8 @@
     <fieldset>
       <legend>施設</legend>
       <label class="check"><input type="checkbox" name="openOnly"> 個人開放のある施設だけ</label>
+      <label class="check"><input type="checkbox" name="bookOnly"> 団体で予約して借りられる施設だけ</label>
+      <label class="check"><input type="checkbox" name="acOnly"> 冷暖房のある施設だけ（室によるものを含む）</label>
     </fieldset>
     <div class="dlg-actions">
       <button type="button" class="btn ghost" id="clearFilters">すべて解除</button>
@@ -198,10 +201,10 @@
 <noscript><p class="noscript">このサイトは JavaScript を使います。</p></noscript>
 
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
-<script src="js/config.js"></script>
-<script src="js/data.js"></script>
-<script src="js/schedule.js"></script>
-<script src="js/store.js"></script>
-<script src="js/app.js"></script>
+<script src="js/config.js?v=671d94c2"></script>
+<script src="js/data.js?v=f6e8aee3"></script>
+<script src="js/schedule.js?v=f47092c2"></script>
+<script src="js/store.js?v=c1ef3a07"></script>
+<script src="js/app.js?v=51ed41b1"></script>
 </body>
 </html>
