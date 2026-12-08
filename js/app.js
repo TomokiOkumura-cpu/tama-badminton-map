@@ -331,17 +331,20 @@
     if (!items.length) {
       h += emptySessions();
     } else {
-      var anyShown = false;
-      live.forEach(function (i) {
-        if (i.x.anytime && !anyShown) {
-          anyShown = true;
-          h += '<div class="group-label">時間内ならいつでも入れる施設（大会・教室の時間を除く）</div>';
-        }
-        h += sessionRow(i);
-      });
+      // 開始時刻順のときだけ、時刻の縦の線でつなぐ（ほかの並べ方では時刻が前後するので、ふつうの行のまま）
+      var rail = state.sort === 'time';
+      var timed = live.filter(function (i) { return !i.x.anytime; });
+      var any = live.filter(function (i) { return i.x.anytime; });
+      h += rail ? railHtml(timed, state.date === now.date) : timed.map(function (i) { return sessionRow(i); }).join('');
+      if (any.length) {
+        h += '<div class="group-label">時間内ならいつでも入れる施設（大会・教室の時間を除く）</div>';
+        any.forEach(function (i) { h += sessionRow(i); });
+      }
       if (past.length) {
         h += '<div class="group-label">終わった枠</div>';
-        past.forEach(function (i) { h += sessionRow(i); });
+        var pastTimed = past.filter(function (i) { return !i.x.anytime; });
+        h += rail ? railHtml(pastTimed, false) : pastTimed.map(function (i) { return sessionRow(i); }).join('');
+        past.forEach(function (i) { if (i.x.anytime) h += sessionRow(i); });
       }
     }
     if (res.calOnly.length) {
@@ -358,8 +361,27 @@
     return items;
   }
 
+  // 開始時刻ごとに1つの丸を置き、同じ時刻に始まる枠は丸の下に続ける。
+  // 今日は、いまの時刻の線を、これから始まる最初の枠の前に引く
+  function railHtml(list, showNow) {
+    if (!list.length) return '';
+    var h = '<div class="tl">', prev = null, nowDone = !showNow;
+    list.forEach(function (i) {
+      if (!nowDone && S.toMin(i.x.start) > now.minutes) { h += nowLine(); nowDone = true; }
+      h += sessionRow(i, { cls: i.x.start === prev ? 'tl-cont' : 'tl-head' });
+      prev = i.x.start;
+    });
+    if (!nowDone) h += nowLine();
+    return h + '</div>';
+  }
+  function nowLine() {
+    var hh = Math.floor(now.minutes / 60), mm = now.minutes % 60;
+    return '<div class="tl-now" aria-hidden="true"><span class="num">現在 ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + '</span></div>';
+  }
+
   function rowKey(i) { return i.f.id + '|' + i.date + '|' + i.x.id; }
-  function sessionRow(i) {
+  function sessionRow(i, opt) {
+    opt = opt || {};
     var f = i.f, x = i.x;
     var tags = [];
     if (x.uncertain) tags.push('<span class="tag strong">実施を確認</span>');
@@ -375,7 +397,7 @@
       : '<span class="row-time"><b>' + esc(x.start) + '</b><span>〜' + esc(x.end) + '</span>';
     var closedEntry = S.entryClosed(x, i.date, now) && S.toMin(x.end) > now.minutes;
     var badge = closedEntry ? '<span class="badge done">受付終了</span>' : x.anytime && i.t !== 'past' ? '' : timingBadge(i.t);
-    return '<button type="button" class="row' + (i.t === 'past' ? ' past' : '') + (state.sel === f.id ? ' sel' : '') + '" data-id="' + esc(f.id) + '" data-key="' + esc(rowKey(i)) + '" data-open="' + esc(f.id) + '">' +
+    return '<button type="button" class="row' + (i.t === 'past' ? ' past' : '') + (i.t === 'live' ? ' live' : '') + (state.sel === f.id ? ' sel' : '') + (opt.cls ? ' ' + opt.cls : '') + '" data-id="' + esc(f.id) + '" data-key="' + esc(rowKey(i)) + '" data-open="' + esc(f.id) + '">' +
       time + badge + (x.status === 'confirmed' ? '' : statusTag(x)) + '</span>' +
       '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f, x) + '<p class="meta">' + metaLine(f) + '</p><span class="tags">' + tags.join('') + '</span></span>' +
       '<span class="row-state">' + marks(f) + '</span></button>';
@@ -491,7 +513,7 @@
       var n = countFor(d);
       var w = rel(d) || wk(d);
       var hol = S.isHoliday(d);
-      h += '<button type="button" class="day' + (n ? '' : ' zero') + (hol ? ' hol' : '') + '" role="option" data-date="' + d + '" aria-selected="' + (d === state.date) + '" aria-label="' + esc(longDate(d)) + (hol ? '（祝日）' : '') + ' ' + n + '件">' +
+      h += '<button type="button" class="day' + (n ? '' : ' zero') + (hol ? ' hol' : '') + (i === 0 ? ' today' : '') + '" role="option" data-date="' + d + '" aria-selected="' + (d === state.date) + '" aria-label="' + esc(longDate(d)) + (hol ? '（祝日）' : '') + ' ' + n + '件">' +
         '<span class="day-w">' + esc(w) + '</span><span class="day-d">' + S.parts(d).d + '</span><span class="day-n">' + (n ? n + '件' : '–') + '</span></button>';
     }
     $('strip').innerHTML = h;
@@ -524,6 +546,7 @@
     renderFoot();
     updateMarkers();
     refreshPopup();
+    syncTabbar();
   }
 
   function renderFoot() {
@@ -612,7 +635,7 @@
   function applyPadding() {
     if (!map) return;
     var pad = { top: 60, right: 20, left: 20, bottom: 20 };
-    if (narrow.matches) pad.bottom = state.sheet === 'peek' ? 190 : 20;
+    if (narrow.matches) pad.bottom = state.sheet === 'peek' ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek-h')) || 190) + 16 : 20;
     map.setPadding(pad);
   }
 
@@ -773,7 +796,7 @@
       if (map) {
         if (!youMarker) {
           var el = document.createElement('div');
-          el.style.cssText = 'width:16px;height:16px;border-radius:50%;background:#14171a;border:3px solid #fff;box-shadow:0 0 0 2px rgba(20,23,26,.25)';
+          el.className = 'you-dot';
           el.setAttribute('aria-label', '現在地');
           youMarker = new maplibregl.Marker({ element: el }).setLngLat([state.origin.lng, state.origin.lat]).addTo(map);
         } else youMarker.setLngLat([state.origin.lng, state.origin.lat]);
@@ -1406,7 +1429,7 @@
       h += '<h3 class="d-h3">手続き</h3>' + dl([
         ['対象団体', b.who ? rulesHtml(b.who) : '<span class="unk">施設の案内で確かめてください</span>'],
         ['利用者登録', b.register ? rulesHtml(b.register) : null],
-        ['申し込める時期・料金', safeUrl(b.source || f.url) ? ext(b.source || f.url, '施設の案内を開く') : '<span class="unk">未確認</span>']
+        ['申し込める時期・料金', safeUrl(b.source || f.url) ? ext(b.source || f.url, '施設の案内を開く', 'cell-link') : '<span class="unk">未確認</span>']
       ]);
       if (b.note) h += '<p class="notice">' + rulesHtml(b.note) + '</p>';
       return h + guideButtons(f, sid) + '</section>';
@@ -1630,7 +1653,7 @@
     // 出典
     var srcs = (f.sources || []).filter(function (s) { return safeUrl(s.url); });
     h += '<section class="d-sec"><h2>情報の出典</h2>';
-    if (safeUrl(f.url)) h += '<p class="lead"><a href="' + esc(f.url) + '" target="_blank" rel="noopener">施設の公式ページ</a></p>';
+    if (safeUrl(f.url)) h += '<p class="lead"><a class="cell-link" href="' + esc(f.url) + '" target="_blank" rel="noopener">施設の公式ページ</a></p>';
     var have = srcs.map(function (s) { return s.url; }).concat([f.url]);
     h += '<ul class="sources">' + srcs.concat(detailSources(f, have)).map(function (s) {
       return '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.label || s.url) + '</a>' +
@@ -1789,6 +1812,7 @@
     $('mapwrap').inert = (open && narrow.matches) || !$('guide').hidden;
     // 予約のしかたは詳細の上に重ねて開くので、その間は下の詳細も操作できなくする
     $('detail').inert = !$('guide').hidden;
+    syncTabbar();
   }
 
   function closeDetail() {
@@ -1822,7 +1846,7 @@
     var month = now.date.slice(0, 7);
     var thisMonth = logs.filter(function (l) { return (l.date || '').slice(0, 7) === month; }).length;
     var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button></div><div class="page-body">';
-    h += '<h2 class="d-title">自分の記録</h2><p class="d-sub">この端末のブラウザにだけ保存しています。ほかの人には見えません。</p>';
+    h += '<h2 class="d-title" tabindex="-1">自分の記録</h2><p class="d-sub">この端末のブラウザにだけ保存しています。ほかの人には見えません。</p>';
     if (!ME.persistent()) h += '<p class="notice">このブラウザでは保存ができません。閉じると記録は消えます。</p>';
     h += '<div class="stat"><div><b>' + went.length + '<small> / ' + FAC.length + '</small></b><span>行った施設</span></div><div><b>' + logs.length + '</b><span>練習の記録</span></div><div><b>' + thisMonth + '</b><span>今月の練習</span></div></div>';
     function flist(ids) {
@@ -1837,12 +1861,26 @@
     h += '<section class="d-sec"><h2>行った<small>' + went.length + '</small></h2>' + flist(went) + '</section>';
     h += '<section class="d-sec"><h2>練習の記録<small>' + logs.length + '</small></h2>';
     if (logs.length) {
-      h += '<ul class="logs">' + logs.map(function (l) {
-        var f = BY[l.facilityId];
-        return '<li><span><b>' + esc(shortDate(l.date)) + '</b> ' + esc(f ? nameOf(f) : '（掲載外の施設）') + ' <span class="muted">' + esc((l.start || '') + (l.end ? '〜' + l.end : '')) + '</span></span>' +
-          '<button type="button" class="del" data-del-log="' + esc(l.id) + '">消す</button>' +
-          (l.memo ? '<span class="l-memo">' + esc(l.memo) + '</span>' : '') + '</li>';
-      }).join('') + '</ul>';
+      // 日ごとにまとめる（新しい日から）。日の中は始めた時刻の順に、時刻の縦の線でつなぐ
+      var days = [];
+      logs.forEach(function (l) {
+        var last = days[days.length - 1];
+        if (last && last.date === l.date) last.list.push(l); else days.push({ date: l.date, list: [l] });
+      });
+      h += days.map(function (g) {
+        var ok = /^\d{4}-\d{2}-\d{2}$/.test(g.date || '');
+        var label = !ok ? (g.date || '日付なし') : (S.parts(g.date).y !== S.parts(now.date).y ? S.parts(g.date).y + '年' : '') + longDate(g.date);
+        g.list.sort(function (a, b) { return cmp(a.start || '', b.start || ''); });
+        return '<h3 class="j-date">' + esc(label) + '</h3><ul class="logs journal">' + g.list.map(function (l) {
+          var f = BY[l.facilityId];
+          var span = l.end ? '〜' + l.end + playTime(l.start, l.end) : '';
+          return '<li><span class="j-time num">' + esc(l.start || '') + '</span><span class="j-main">' +
+            (f ? '<button type="button" class="j-fac" data-open="' + esc(f.id) + '">' + esc(nameOf(f)) + '</button>' : '<b>（掲載外の施設）</b>') +
+            (span ? '<span class="j-span num">' + esc(span) + '</span>' : '') +
+            (l.memo ? '<span class="l-memo">' + esc(l.memo) + '</span>' : '') + '</span>' +
+            '<button type="button" class="del" data-del-log="' + esc(l.id) + '">消す</button></li>';
+        }).join('') + '</ul>';
+      }).join('');
     } else {
       h += '<p class="lead muted">施設の詳細の「練習を記録」から残せます。</p>';
     }
@@ -1860,8 +1898,17 @@
     setInert();
     $('exportMe').onclick = exportMe;
     $('importMe').onchange = importMe;
-    var back = page.querySelector('[data-close-page]');
-    if (back) back.focus({ preventScroll: true });
+    // 電話では「一覧へ」を出さない（下のタブで戻る）ので、頁の題へ
+    var back = page.querySelector('[data-close-page]'), title = page.querySelector('.d-title');
+    if (back && back.offsetParent) back.focus({ preventScroll: true });
+    else if (title && title.focus) title.focus({ preventScroll: true });
+    else if (back) back.focus({ preventScroll: true });
+  }
+  // 練習した長さ（「 · 2時間30分」）。時刻が読めないときは付けない
+  function playTime(a, b) {
+    var m = (S.toMin(b) || 0) - (S.toMin(a) || 0);
+    if (!S.toMin(a) || !S.toMin(b) || m <= 0) return '';
+    return ' · ' + (m >= 60 ? Math.floor(m / 60) + '時間' : '') + (m % 60 ? (m % 60) + '分' : '');
   }
   function closeMe() {
     var page = $('me');
@@ -2087,7 +2134,34 @@
     $('toList').hidden = mode === 'full';
     $('toMap').hidden = mode !== 'full';
     applyPadding();
+    syncTabbar();
     if (map && mode === 'peek') setTimeout(function () { map.resize(); }, 300);
+  }
+
+  // 電話の下のタブ（机の幅では上の「日程・施設」と「記録」を使う）。いまの表示に印を付ける
+  function syncTabbar() {
+    var cur = !$('me').hidden ? 'me' : (narrow.matches && state.sheet === 'peek') ? 'map' : state.view;
+    document.querySelectorAll('#tabbar [data-tab]').forEach(function (b) {
+      if (b.dataset.tab === cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    // 詳細と予約のしかたを開いている間は、タブを隠す（戻るは画面の上の「一覧へ」）
+    if (document.body) document.body.classList.toggle('pushed', !$('detail').hidden || !$('guide').hidden);
+  }
+  function onTab(tab, btn) {
+    var paged = !$('me').hidden || !$('detail').hidden || !$('guide').hidden;
+    var smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    if (tab === 'me') {
+      if ($('me').hidden) { lastFocus = btn || null; lastKey = null; go('me'); }
+      else $('me').scrollTo({ top: 0, behavior: smooth });
+      return;
+    }
+    var same = !paged && (tab === 'map' ? state.sheet === 'peek' : state.view === tab && state.sheet === 'full');
+    if (paged) { lastFocus = btn || null; lastKey = null; closePage(); }
+    if (tab === 'map') { setSheet('peek'); return; }
+    // いま出している一覧のタブをもう一度押したら、一覧の先頭へ
+    if (same) { $('list').scrollTo({ top: 0, behavior: smooth }); return; }
+    if (state.view !== tab) { state.view = tab; state.sort = tab === 'sessions' ? 'time' : (state.origin ? 'distance' : 'next'); render(); $('list').scrollTop = 0; }
+    setSheet('full');
   }
   function initSheet() {
     var handle = $('sheetHandle'), sheet = $('sheet');
@@ -2340,6 +2414,9 @@
     });
     $('locate').addEventListener('click', function () { locate(false); });
     $('openMe').addEventListener('click', function () { lastFocus = $('openMe'); lastKey = null; go('me'); });
+    document.querySelectorAll('#tabbar [data-tab]').forEach(function (b) {
+      b.addEventListener('click', function () { onTab(b.dataset.tab, b); });
+    });
 
     $('logForm').addEventListener('submit', function (e) {
       e.preventDefault();
