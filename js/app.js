@@ -316,6 +316,18 @@
     if (ME.isWent(f.id)) h += '<span title="行った">' + icon('check-on') + '</span>';
     return h ? '<span class="marks">' + h + '</span>' : '';
   }
+  // 一覧の小さな写真（名前の右）。施設の写真を正方形に切り抜いて縮めた物で、設定の thumbAerial が true なら、写真の無い施設にも空中写真を出す
+  // （img/t/<施設の id>.jpg。tools/build_thumbs.py が作る）。名前が隣にあるので、読み上げでは飛ばす
+  function hasPhotoFile(f) { return (f.photos || []).some(function (p) { return p && p.file; }); }
+  function thumbHtml(f) {
+    if (!hasPhotoFile(f) && (CFG.thumbAerial === false || f.lat == null)) return '';
+    return '<img class="thumb" src="img/t/' + esc(f.id) + '.jpg" width="48" height="48" alt="" loading="lazy" decoding="async">';
+  }
+  function thumbCredit() {
+    return CFG.thumbAerial === false
+      ? '小さな写真は、施設の写真を切り抜いて縮小したものです（撮影者と利用許諾は各施設の頁）。'
+      : '小さな写真は、施設の写真（撮影者と利用許諾は各施設の頁）と' + ext(GSI_LIST, '地理院タイル') + 'の空中写真を、切り抜いて縮小したものです。';
+  }
 
   function renderSessions() {
     var res = sessionItems(state.date);
@@ -336,15 +348,18 @@
       var timed = live.filter(function (i) { return !i.x.anytime; });
       var any = live.filter(function (i) { return i.x.anytime; });
       h += rail ? railHtml(timed, state.date === now.date) : timed.map(function (i) { return sessionRow(i); }).join('');
+      // 見出しは群ごとの箱に入れる（上に貼りつく見出しが、次の群の見出しの裏に残って、2行目がはみ出さないように）
       if (any.length) {
-        h += '<div class="group-label">時間内ならいつでも入れる施設（大会・教室の時間を除く）</div>';
+        h += '<div class="grp"><div class="group-label">時間内ならいつでも入れる施設（大会・教室の時間を除く）</div>';
         any.forEach(function (i) { h += sessionRow(i); });
+        h += '</div>';
       }
       if (past.length) {
-        h += '<div class="group-label">終わった枠</div>';
+        h += '<div class="grp"><div class="group-label">終わった枠</div>';
         var pastTimed = past.filter(function (i) { return !i.x.anytime; });
         h += rail ? railHtml(pastTimed, false) : pastTimed.map(function (i) { return sessionRow(i); }).join('');
         past.forEach(function (i) { if (i.x.anytime) h += sessionRow(i); });
+        h += '</div>';
       }
     }
     if (res.calOnly.length) {
@@ -399,7 +414,7 @@
     var badge = closedEntry ? '<span class="badge done">受付終了</span>' : x.anytime && i.t !== 'past' ? '' : timingBadge(i.t);
     return '<button type="button" class="row' + (i.t === 'past' ? ' past' : '') + (i.t === 'live' ? ' live' : '') + (state.sel === f.id ? ' sel' : '') + (opt.cls ? ' ' + opt.cls : '') + '" data-id="' + esc(f.id) + '" data-key="' + esc(rowKey(i)) + '" data-open="' + esc(f.id) + '">' +
       time + badge + (x.status === 'confirmed' ? '' : statusTag(x)) + '</span>' +
-      '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f, x) + '<p class="meta">' + metaLine(f) + '</p><span class="tags">' + tags.join('') + '</span></span>' +
+      '<span class="row-main">' + thumbHtml(f) + '<h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f, x) + '<p class="meta">' + metaLine(f) + '</p><span class="tags">' + tags.join('') + '</span></span>' +
       '<span class="row-state">' + marks(f) + '</span></button>';
   }
 
@@ -480,7 +495,7 @@
       if (isBasic(f) && f.kind) tags.push('<span class="tag">' + esc(f.kind) + '</span>');
       tags.push(entryTags(f));
       h += '<button type="button" class="row fcard' + (state.sel === f.id ? ' sel' : '') + '" data-id="' + esc(f.id) + '" data-key="f|' + esc(f.id) + '" data-open="' + esc(f.id) + '">' +
-        '<span class="row-main"><h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f) + '<p class="meta">' + metaLine(f) + '</p>' +
+        '<span class="row-main">' + thumbHtml(f) + '<h3>' + esc(nameOf(f)) + '</h3>' + rowFacts(f) + '<p class="meta">' + metaLine(f) + '</p>' +
         openPlayLine(f, it.next) + '<span class="tags">' + tags.join('') + '</span></span>' +
         '<span class="row-state">' + marks(f) + '</span></button>';
     });
@@ -554,6 +569,7 @@
     FAC.forEach(function (f) { if (f.operatorCity) cities[f.operatorCity] = 1; });
     var checked = META.checked ? jpRange(META.checked, META.checkedTo) : '';
     var html = '<span class="solo-note">1人参加の表示がない施設は、公式に記載がありません。</span><span>掲載 ' + FAC.length + '施設（' + Object.keys(cities).length + '市町村）' + (checked ? ' · ' + esc(checked) + 'に公式ページで確認' : '') + '</span>' +
+      '<span class="thumb-credit">' + thumbCredit() + '</span>' +
       '<button type="button" data-about>このサイトについて</button>';
     $('foot').innerHTML = html;
     // 電話では一覧の最後に置く（下に固定すると一覧が狭くなる）
@@ -2123,7 +2139,10 @@
       '<h3>自分の記録</h3><p>行きたい・行った・練習の記録は、この端末のブラウザにだけ保存します。送信はしません。</p>' +
       '<h3>ホーム画面に追加</h3>' + homeScreenHtml() +
       '<h3>情報の確認日</h3><p>' + (META.checked ? esc(jpRange(META.checked, META.checkedTo)) : '—') + '。誤りを見つけたら、施設の詳細の「情報の修正を送る」から知らせてください。</p>' +
-      '<h3>地図</h3><p>地図は OpenFreeMap（© OpenMapTiles、© OpenStreetMap contributors）、位置は国土地理院の住所検索で求めています。</p>';
+      '<h3>地図</h3><p>地図は OpenFreeMap（© OpenMapTiles、© OpenStreetMap contributors）、位置は国土地理院の住所検索で求めています。</p>' +
+      '<h3>写真</h3><p>施設の写真は、Wikimedia Commons にある、自由に使える利用許諾の写真です。撮影者と利用許諾は、各施設の頁に出しています。写真の無い施設は、' +
+      ext(GSI_LIST, '地理院タイル') + '（全国最新写真（シームレス））の空中写真を出しています。' +
+      (CFG.thumbAerial === false ? '一覧の小さな写真は、施設の写真を正方形に切り抜いて縮小したものです。' : '一覧の小さな写真は、これらを正方形に切り抜いて縮小したものです。') + '</p>';
     $('dlgAbout').showModal();
   }
 

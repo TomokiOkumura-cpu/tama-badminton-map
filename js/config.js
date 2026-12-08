@@ -10,5 +10,7 @@ window.BM_CONFIG = {
   // 日付の帯に出す日数
   days: 14,
   // LINE 内ブラウザ向けの案内。端末での確認後に有効にする
-  showLineBrowserHint: false
+  showLineBrowserHint: false,
+  // 一覧の小さな写真。false は写真のある施設だけに出す。true にすると、写真の無い施設にも空中写真を出す
+  thumbAerial: false
 };
