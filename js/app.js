@@ -350,7 +350,7 @@
       h += rail ? railHtml(timed, state.date === now.date) : timed.map(function (i) { return sessionRow(i); }).join('');
       // 見出しは群ごとの箱に入れる（上に貼りつく見出しが、次の群の見出しの裏に残って、2行目がはみ出さないように）
       if (any.length) {
-        h += '<div class="grp"><div class="group-label">時間内ならいつでも入れる施設（大会・教室の時間を除く）</div>';
+        h += '<div class="grp"><div class="group-label">時間内ならいつでも入れる施設<span class="grp-sub">（大会・教室の時間を除く）</span></div>';
         any.forEach(function (i) { h += sessionRow(i); });
         h += '</div>';
       }
@@ -470,10 +470,9 @@
     if (op.status === 'no') return '<p class="next muted">バドミントンの個人開放なし' + (bookTri(f) === true ? '（団体で借りられる）' : '') + '</p>';
     if (op.status !== 'yes') return '<p class="next muted">個人開放は未確認</p>';
     var sum = S.summarize(f);
-    var h = '<p class="next">個人開放 ' + esc(sum || '');
-    if (next) h += ' · <span class="nowrap">次は <b>' + esc(shortDate(next.date)) + ' ' + esc(next.anytime ? '随時' : next.start) + '</b></span>';
-    else if (op.calendarOnly) h += '';
-    else h += ' · <span class="muted">6週間内の枠なし</span>';
+    var h = '<p class="next"><span class="next-item">個人開放 ' + esc(sum || '') + '</span>';
+    if (next) h += '<span class="next-item nowrap">次は <b>' + esc(shortDate(next.date)) + ' ' + esc(next.anytime ? '随時' : next.start) + '</b></span>';
+    else if (!op.calendarOnly) h += '<span class="next-item muted">6週間内の枠なし</span>';
     return h + '</p>';
   }
 
@@ -528,8 +527,10 @@
       var n = countFor(d);
       var w = rel(d) || wk(d);
       var hol = S.isHoliday(d);
-      h += '<button type="button" class="day' + (n ? '' : ' zero') + (hol ? ' hol' : '') + (i === 0 ? ' today' : '') + '" role="option" data-date="' + d + '" aria-selected="' + (d === state.date) + '" aria-label="' + esc(longDate(d)) + (hol ? '（祝日）' : '') + ' ' + n + '件">' +
-        '<span class="day-w">' + esc(w) + '</span><span class="day-d">' + S.parts(d).d + '</span><span class="day-n">' + (n ? n + '件' : '–') + '</span></button>';
+      var wd = S.weekday(d), p = S.parts(d);
+      var wkCls = wd === 'sat' ? ' sat' : wd === 'sun' ? ' sun' : '';
+      h += '<button type="button" class="day' + (n ? '' : ' zero') + (hol ? ' hol' : '') + wkCls + (i === 0 ? ' today' : '') + '" role="option" data-date="' + d + '" aria-selected="' + (d === state.date) + '" aria-label="' + esc(longDate(d)) + (hol ? '（祝日）' : '') + ' ' + n + '件">' +
+        '<span class="day-w">' + esc(w) + '</span><span class="day-d">' + (i > 0 && p.d === 1 ? '<small class="day-m">' + p.m + '/</small>' : '') + p.d + '</span><span class="day-n">' + (n ? n + '件' : '–') + '</span></button>';
     }
     $('strip').innerHTML = h;
     var cur = $('strip').querySelector('[aria-selected="true"]');
@@ -549,9 +550,12 @@
     $('tabFacilities').setAttribute('aria-selected', state.view === 'facilities');
     document.querySelectorAll('[data-band]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.band === state.band); });
     document.querySelectorAll('[data-toggle]').forEach(function (b) { b.setAttribute('aria-pressed', !!state.toggles[b.dataset.toggle]); });
+    var qc = $('qClear');
+    if (qc) qc.hidden = !state.q;
     var n = activeFilterCount();
     $('filterCount').hidden = !n;
     $('filterCount').textContent = n;
+    renderActiveFilters();
     sortOptions();
     $('homeChoice').textContent = state.home ? (state.home === 'tama-out' ? '多摩地区外' : state.home) : 'お住まい';
     $('homeChoice').classList.toggle('on', !!state.home);
@@ -562,6 +566,26 @@
     updateMarkers();
     refreshPopup();
     syncTabbar();
+  }
+
+  function renderActiveFilters() {
+    var box = $('activeFilters');
+    if (!box) return;
+    var pills = [];
+    citySelected().forEach(function (c) {
+      pills.push('<button type="button" class="af-chip" data-rm-city="' + esc(c) + '" aria-label="' + esc(c) + 'の絞り込みを解除">' + esc(c) + '<span class="af-x" aria-hidden="true">×</span></button>');
+    });
+    if (state.maxFee != null) pills.push('<button type="button" class="af-chip" data-rm="maxFee" aria-label="料金の絞り込みを解除">' + state.maxFee + '円まで<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.minCourts != null) pills.push('<button type="button" class="af-chip" data-rm="minCourts" aria-label="面数の絞り込みを解除">' + state.minCourts + '面以上<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.excludePairs) pills.push('<button type="button" class="af-chip" data-rm="excludePairs" aria-label="人数の絞り込みを解除">2人以上を除く<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.openOnly) pills.push('<button type="button" class="af-chip" data-rm="openOnly" aria-label="個人開放の絞り込みを解除">個人開放あり<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.bookOnly) pills.push('<button type="button" class="af-chip" data-rm="bookOnly" aria-label="団体予約の絞り込みを解除">団体予約できる<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.acOnly) pills.push('<button type="button" class="af-chip" data-rm="acOnly" aria-label="冷暖房の絞り込みを解除">冷暖房あり<span class="af-x" aria-hidden="true">×</span></button>');
+    if (state.includeUnknown) pills.push('<button type="button" class="af-chip" data-rm="includeUnknown" aria-label="未確認を含む設定を解除">未確認を含む<span class="af-x" aria-hidden="true">×</span></button>');
+    if (!pills.length) { box.hidden = true; box.innerHTML = ''; return; }
+    if (pills.length >= 2) pills.push('<button type="button" class="af-clear" data-rm="modalAll">すべて解除</button>');
+    box.innerHTML = pills.join('');
+    box.hidden = false;
   }
 
   function renderFoot() {
@@ -618,7 +642,7 @@
       el.className = 'pin';
       el.setAttribute('aria-label', nameOf(f));
       el.dataset.id = f.id;
-      el.addEventListener('click', function (ev) { ev.stopPropagation(); select(f.id, { fly: false, popup: true, scroll: true }); });
+      el.addEventListener('click', function (ev) { ev.stopPropagation(); select(f.id, { fly: narrow.matches, popup: true, scroll: true }); });
       el.addEventListener('mouseenter', function () { hoverRow(f.id, true); });
       el.addEventListener('mouseleave', function () { hoverRow(f.id, false); });
       markers[f.id] = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([f.lng, f.lat]).addTo(map);
@@ -738,7 +762,11 @@
       }
     }
     rows.push(['料金', fee ? esc(fee) : '<span class="unk">未確認</span>']);
-    return '<div class="pop"><h3>' + esc(nameOf(f)) + '</h3><p class="meta">' + metaLine(f) + '</p>' +
+    var solo = op.status === 'yes' ? soloText(f) : '';
+    if (solo) rows.push(['参加', esc(solo)]);
+    var th = thumbHtml(f);
+    var mk = marks(f);
+    return '<div class="pop' + (th ? ' has-thumb' : '') + '">' + th + '<div class="pop-head"><h3>' + esc(nameOf(f)) + '</h3>' + mk + '</div><p class="meta">' + metaLine(f) + '</p>' +
       '<dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>' +
       '<button type="button" class="btn primary" data-open="' + esc(f.id) + '">詳細を見る</button></div>';
   }
@@ -750,12 +778,24 @@
     var row = document.querySelector('.row[data-id="' + id + '"]');
     if (row) {
       row.classList.add('sel');
-      if (opt.scroll && !narrow.matches) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (opt.scroll) {
+        if (!narrow.matches) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        else if (state.sheet === 'peek') {
+          var list = $('list');
+          if (list && list.getBoundingClientRect && row.getBoundingClientRect) {
+            var top = list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top - 4;
+            list.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+          }
+        }
+      }
     }
     updateMarkers();
     var f = BY[id];
     if (!map || !f || f.lat == null) return;
-    if (opt.fly) map.easeTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 12.5), duration: 500 });
+    if (opt.fly) {
+      var peekMap = narrow.matches && state.sheet === 'peek';
+      map.easeTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 12.5), offset: peekMap ? [0, 56] : [0, 0], duration: 500 });
+    }
     if (opt.popup) openPopup(f);
   }
 
@@ -764,7 +804,9 @@
   function openPopup(f) {
     if (popup) popup.remove();
     var html = popupHtml(f);
-    var p = new maplibregl.Popup({ offset: 14, maxWidth: '300px', focusAfterOpen: false })
+    var popOpts = { offset: 14, maxWidth: '300px', focusAfterOpen: false };
+    if (narrow.matches && state.sheet === 'peek') popOpts.anchor = 'bottom';
+    var p = new maplibregl.Popup(popOpts)
       .setLngLat([f.lng, f.lat]).setHTML(html).addTo(map);
     p.on('close', function () { if (popup === p) { popup = null; popupId = null; popupShown = ''; } });
     p.getElement().addEventListener('click', onListClick);
@@ -950,11 +992,37 @@
   }
 
   // 選んだ日の個人開放。詳細の先頭に出す
+  function dayQuickHtml(f, d) {
+    var op = f.openPlay || {};
+    if (op.calendarOnly && calState(f, d) !== 'full') return '';
+    var off = S.diffDays(now.date, d);
+    var startIdx = off >= 7 ? Math.min(Math.max(0, off - 3), 35) : 0;
+    var cells = [];
+    for (var i = 0; i < 7; i++) {
+      var s = S.addDays(now.date, startIdx + i);
+      var info = S.dayInfo(f, s);
+      var open = info.closed ? [] : info.sessions.filter(function (x) { return !(s === now.date && S.timing(x, s, now) === 'past'); });
+      var cur = s === d, hol = S.isHoliday(s);
+      var w = rel(s) || wk(s);
+      var mark = open.length ? '<span class="dd-dot" aria-hidden="true"></span>'
+        : '<span class="dd-mark" aria-hidden="true">' + (info.closed ? '休' : '–') + '</span>';
+      var stText = open.length ? ' 個人開放 ' + open.length + '枠' : info.closed ? ' 休館' : ' 個人開放なし';
+      cells.push('<button type="button" class="dd-btn' + (open.length ? ' has' : ' off') + (cur ? ' cur' : '') + (hol ? ' hol' : '') + '" data-day="' + s + '" aria-pressed="' + cur + '" aria-label="' + esc(longDate(s) + stText) + '">' +
+        '<span class="dd-w">' + esc(w) + '</span><span class="dd-d num">' + S.parts(s).d + '</span>' + mark + '</button>');
+    }
+    return '<div class="day-quick" role="group" aria-label="この施設の直近の日程">' + cells.join('') + '</div>';
+  }
+
   function dayTimesHtml(f, d) {
     var op = f.openPlay || {};
     var info = S.dayInfo(f, d);
-    var h = '<h2 id="dDayHead" tabindex="-1">' + esc((rel(d) ? rel(d) + ' ' : '') + longDate(d)) +
-      (info.holiday ? '<small>' + esc(info.holiday) + '</small>' : '') + '</h2>';
+    var canPrev = d > now.date, canNext = S.diffDays(now.date, d) < 41;
+    var step = '<span class="day-step">' +
+      (canPrev ? '<button type="button" class="day-step-btn" data-day="' + S.addDays(d, -1) + '" aria-label="前の日">‹</button>' : '') +
+      (canNext ? '<button type="button" class="day-step-btn" data-day="' + S.addDays(d, 1) + '" aria-label="次の日">›</button>' : '') +
+      '</span>';
+    var h = '<div class="day-head-row"><h2 id="dDayHead" tabindex="-1">' + esc((rel(d) ? rel(d) + ' ' : '') + longDate(d)) +
+      (info.holiday ? '<small>' + esc(info.holiday) + '</small>' : '') + '</h2>' + step + '</div>' + dayQuickHtml(f, d);
     if (info.closed) {
       var reason = info.closed.reason || '';
       var nc = nextOpenDay(f, d);
@@ -1556,7 +1624,9 @@
     var cst = calState(f, d);
     var mJa = monthJa(S.monthOf(d));
     var src = safeUrl(op.source) || safeUrl(f.url);
-    var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button></div><div class="page-body">';
+    var mapBtn = f.lat != null ? '<button type="button" class="head-map" data-show-map="' + esc(f.id) + '">' + icon('map') + '<span>地図で見る</span></button>' : '';
+    var h = '<div class="page-head"><button type="button" class="back" data-close-page>' + icon('back') + '一覧へ</button>' +
+      '<span class="head-title" aria-hidden="true">' + esc(nameOf(f)) + '</span>' + mapBtn + '</div><div class="page-body">';
     var hasPhoto = (f.photos || []).some(function (p) { return p && p.file; });
     h += '<h2 class="d-title">' + esc(nameOf(f)) + '</h2>';
     if (f.shortName && f.shortName !== f.name) h += '<p class="d-official">正式名 ' + esc(f.name) + '</p>';
@@ -1731,6 +1801,11 @@
   function spyJump() {
     spyFrame = 0;
     var page = $('detail');
+    var pHead = page.hidden ? null : page.querySelector('.page-head');
+    var dTitle = page.hidden ? null : page.querySelector('.d-title');
+    if (pHead && dTitle && pHead.getBoundingClientRect && dTitle.getBoundingClientRect) {
+      pHead.classList.toggle('scrolled', dTitle.getBoundingClientRect().bottom <= pHead.getBoundingClientRect().bottom + 4);
+    }
     var nav = page.hidden ? null : page.querySelector('.jump');
     if (!nav) return;
     var line = nav.getBoundingClientRect().bottom + 12, cur = null;
@@ -1868,8 +1943,8 @@
     function flist(ids) {
       if (!ids.length) return '<p class="lead muted">まだありません。</p>';
       return '<ul class="flist">' + ids.map(function (id) {
-        var f = BY[id], nx = S.nextSessions(f, now, 1)[0];
-        return '<li><button type="button" data-open="' + esc(id) + '"><b>' + esc(nameOf(f)) + '</b><span>' + esc(cityOf(f)) +
+        var f = BY[id], nx = S.nextSessions(f, now, 1)[0], th = thumbHtml(f);
+        return '<li><button type="button" class="' + (th ? 'has-thumb' : '') + '" data-open="' + esc(id) + '">' + th + '<b>' + esc(nameOf(f)) + '</b><span>' + esc(cityOf(f)) +
           (nx ? ' · 次の個人開放 ' + esc(shortDate(nx.date) + ' ' + nx.start) : '') + '</span></button></li>';
       }).join('') + '</ul>';
     }
@@ -1888,9 +1963,9 @@
         var label = !ok ? (g.date || '日付なし') : (S.parts(g.date).y !== S.parts(now.date).y ? S.parts(g.date).y + '年' : '') + longDate(g.date);
         g.list.sort(function (a, b) { return cmp(a.start || '', b.start || ''); });
         return '<h3 class="j-date">' + esc(label) + '</h3><ul class="logs journal">' + g.list.map(function (l) {
-          var f = BY[l.facilityId];
+          var f = BY[l.facilityId], th = f ? thumbHtml(f) : '';
           var span = l.end ? '〜' + l.end + playTime(l.start, l.end) : '';
-          return '<li><span class="j-time num">' + esc(l.start || '') + '</span><span class="j-main">' +
+          return '<li' + (th ? ' class="has-thumb"' : '') + '><span class="j-time num">' + esc(l.start || '') + '</span><span class="j-main">' + th +
             (f ? '<button type="button" class="j-fac" data-open="' + esc(f.id) + '">' + esc(nameOf(f)) + '</button>' : '<b>（掲載外の施設）</b>') +
             (span ? '<span class="j-span num">' + esc(span) + '</span>' : '') +
             (l.memo ? '<span class="l-memo">' + esc(l.memo) + '</span>' : '') + '</span>' +
@@ -1898,8 +1973,9 @@
         }).join('') + '</ul>';
       }).join('');
     } else {
-      h += '<p class="lead muted">施設の詳細の「練習を記録」から残せます。</p>';
+      h += '<p class="lead muted">下のボタンや、施設の詳細の「練習を記録」から残せます。</p>';
     }
+    h += '<div class="linkrow"><button type="button" class="btn" data-log-any>' + icon('note') + '練習を記録</button></div>';
     h += '</section>';
     h += '<section class="d-sec"><h2>控え</h2><p class="lead">機種を変えるときや、ブラウザのデータを消す前に、控えのファイルを保存してください。</p>' +
       '<div class="linkrow"><button type="button" class="btn" id="exportMe">控えを保存</button>' +
@@ -2041,15 +2117,46 @@
   }
 
   // ---------- 対話の箱 ----------
-  function openLog(id) {
+  function syncLogTime(id, dateStr, form) {
     var f = BY[id];
+    if (!f || !dateStr || !form.start || !form.end) return;
+    var s = S.sessionsOn(f, dateStr)[0];
+    form.start.value = s ? s.start : '';
+    form.end.value = s ? s.end : '';
+  }
+  function buildLogFacOptions() {
+    var m = ME.get();
+    var marked = FAC.filter(function (f) { return m.went[f.id] || m.want[f.id]; });
+    var sorted = FAC.slice().sort(function (a, b) {
+      return (CITY_ORDER.indexOf(cityOf(a)) - CITY_ORDER.indexOf(cityOf(b))) || cmp(nameOf(a), nameOf(b));
+    });
+    function opt(f) { return '<option value="' + esc(f.id) + '">' + esc(cityOf(f) + ' · ' + nameOf(f)) + '</option>'; }
+    if (!marked.length) return sorted.map(opt).join('');
+    return '<optgroup label="行った・行きたい施設">' + marked.map(opt).join('') + '</optgroup>' +
+      '<optgroup label="すべての施設">' + sorted.map(opt).join('') + '</optgroup>';
+  }
+  function openLog(id) {
     var form = $('logForm');
-    form.reset();
-    form.dataset.id = id;
-    $('logFacility').textContent = nameOf(f);
-    form.date.value = state.date <= now.date ? state.date : now.date;
-    var s = S.sessionsOn(f, form.date.value)[0];
-    if (s) { form.start.value = s.start; form.end.value = s.end; }
+    if (form.reset) form.reset();
+    var dv = state.date <= now.date ? state.date : now.date;
+    if (form.date) form.date.value = dv;
+    var facLabel = $('logFacility'), facField = $('logFacField'), facSel = $('logFacSelect');
+    if (id && BY[id]) {
+      var f = BY[id];
+      form.dataset.id = id;
+      facLabel.textContent = nameOf(f);
+      facLabel.hidden = false;
+      if (facField) facField.hidden = true;
+      var s = S.sessionsOn(f, dv)[0];
+      if (s && form.start && form.end) { form.start.value = s.start; form.end.value = s.end; }
+    } else if (facField && facSel) {
+      facLabel.hidden = true;
+      facField.hidden = false;
+      facSel.innerHTML = buildLogFacOptions();
+      var firstId = facSel.value || (FAC[0] && FAC[0].id) || '';
+      form.dataset.id = firstId;
+      syncLogTime(firstId, dv, form);
+    }
     $('dlgLog').showModal();
   }
   function openReport(id) {
@@ -2091,7 +2198,35 @@
       form.openOnly.closest('fieldset').appendChild(lab);
     }
     form.includeUnknown.checked = state.includeUnknown;
+    updateFilterPreview();
     $('dlgFilters').showModal();
+  }
+  function updateFilterPreview() {
+    var form = $('filtersForm'), btn = $('applyFiltersBtn');
+    if (!form || !btn || !form.querySelectorAll) return;
+    var snap = {
+      cities: state.cities, maxFee: state.maxFee, minCourts: state.minCourts,
+      openOnly: state.openOnly, bookOnly: state.bookOnly, acOnly: state.acOnly,
+      excludePairs: state.excludePairs, includeUnknown: state.includeUnknown, home: state.home
+    };
+    var cities = {};
+    form.querySelectorAll('input[name="city"]:checked').forEach(function (i) { cities[i.value] = true; });
+    var fee = form.querySelector('input[name="fee"]:checked');
+    var c = form.querySelector('input[name="courts"]:checked');
+    state.cities = cities;
+    state.maxFee = fee && fee.value ? +fee.value : null;
+    state.minCourts = c && c.value ? +c.value : null;
+    state.openOnly = !!(form.openOnly && form.openOnly.checked);
+    state.bookOnly = !!(form.bookOnly && form.bookOnly.checked);
+    state.acOnly = !!(form.acOnly && form.acOnly.checked);
+    state.excludePairs = !!(form.excludePairs && form.excludePairs.checked);
+    state.includeUnknown = !!(form.includeUnknown && form.includeUnknown.checked);
+    if (form.home && form.home.value !== undefined) state.home = form.home.value;
+    var n = state.view === 'sessions'
+      ? sessionItems(state.date, { upcomingOnly: true }).items.length
+      : facilityItems().list.length;
+    Object.assign(state, snap);
+    btn.textContent = 'この条件で探す（' + n + '件）';
   }
   function applyFilters() {
     var form = $('filtersForm');
@@ -2111,11 +2246,32 @@
     render();
     if (citySelected().length) fitAll(true);
   }
+  function clearModalFilters() {
+    state.cities = {}; state.maxFee = null; state.minCourts = null;
+    state.openOnly = false; state.bookOnly = false; state.acOnly = false;
+    state.excludePairs = false; state.includeUnknown = false;
+  }
   function clearAll() {
     state.q = ''; $('q').value = '';
     state.band = null;
     state.toggles = { walkIn: false, nearStation: false, parking: false };
-    state.cities = {}; state.maxFee = null; state.minCourts = null; state.openOnly = false; state.bookOnly = false; state.acOnly = false; state.excludePairs = false; state.includeUnknown = false;
+    clearModalFilters();
+    render();
+  }
+  function onActiveFilterClick(e) {
+    var b = e.target.closest('[data-rm-city],[data-rm]');
+    if (!b) return;
+    if (b.dataset.rmCity) {
+      delete state.cities[b.dataset.rmCity];
+      render();
+      fitAll(true);
+      return;
+    }
+    var k = b.dataset.rm;
+    if (k === 'modalAll') { clearModalFilters(); render(); fitAll(true); return; }
+    if (k === 'maxFee') state.maxFee = null;
+    else if (k === 'minCourts') state.minCourts = null;
+    else if (k in state) state[k] = false;
     render();
   }
 
@@ -2244,6 +2400,8 @@
     var t = e.target.closest('button,[data-open]');
     if (!t) return;
     if (t.hasAttribute('data-close-page')) { closePage(); return; }
+    if (t.dataset.showMap) { showOnMap(t.dataset.showMap); return; }
+    if (t.hasAttribute('data-log-any')) { openLog(null); return; }
     if (t.dataset.photo) {
       // 端まで来たら反対の端へ
       var ps = t.parentNode.querySelector('.photos'), pw = ps.clientWidth, pn = ps.children.length;
@@ -2326,7 +2484,14 @@
   }
   // アプリの中で進んだ画面には印（bm）を付ける。印があれば「一覧へ」は1つ戻る。
   // 共有のリンクやブックマークから直接開いたときは、前のページへ戻らず、その場で一覧に替える
-  var routed = null;
+  var routed = null, pendingMapId = null;
+  function showOnMap(id) {
+    if (!BY[id]) return;
+    pendingMapId = id;
+    lastFocus = null;
+    lastKey = null;
+    closePage();
+  }
   function go(hash, replace) {
     if (replace) history.replaceState(history.state, '', '?openExternalBrowser=1#' + hash);
     else history.pushState({ bm: 1, key: lastKey || null }, '', '?openExternalBrowser=1#' + hash);
@@ -2362,7 +2527,15 @@
       if (!cur.hidden && cur.dataset.id === id && (d === null || d === cur.dataset.date)) return;
       if (!lastKey && history.state && history.state.key) lastKey = history.state.key;
       openDetail(id, d);
-    } else closeDetail();
+    } else {
+      closeDetail();
+      if (pendingMapId) {
+        var pid = pendingMapId;
+        pendingMapId = null;
+        if (narrow.matches) setSheet('peek');
+        setTimeout(function () { select(pid, { fly: true, popup: true, scroll: true }); }, 80);
+      }
+    }
   }
 
   function bind() {
@@ -2393,8 +2566,22 @@
     });
     var qTimer = null;
     $('q').addEventListener('input', function () {
+      if ($('qClear')) $('qClear').hidden = !$('q').value;
       clearTimeout(qTimer);
       qTimer = setTimeout(function () { state.q = $('q').value.trim(); render(); }, 150);
+    });
+    if ($('qClear')) $('qClear').addEventListener('click', function () {
+      clearTimeout(qTimer);
+      state.q = '';
+      $('q').value = '';
+      this.hidden = true;
+      render();
+      $('q').focus();
+    });
+    if ($('activeFilters')) $('activeFilters').addEventListener('click', onActiveFilterClick);
+    if ($('fitMap')) $('fitMap').addEventListener('click', function () {
+      if (popup) popup.remove();
+      fitAll(true);
     });
     $('sort').addEventListener('change', function () {
       if ($('sort').value === 'distance' && !state.origin) { locate(false); return; }
@@ -2410,6 +2597,7 @@
       state.home = $('homeSelect').value; ME.setPref('home', state.home); render();
     });
     $('openFilters').addEventListener('click', openFilters);
+    $('filtersForm').addEventListener('change', updateFilterPreview);
     $('filtersForm').addEventListener('submit', function (e) {
       if (e.submitter && e.submitter.value === 'apply') applyFilters();
     });
@@ -2423,6 +2611,7 @@
       form.acOnly.checked = false;
       form.excludePairs.checked = false;
       form.includeUnknown.checked = false;
+      updateFilterPreview();
     });
     $('lineExternal').addEventListener('click', function () { this.href = R.externalUrl(location, location.hash); });
     $('copyShare').addEventListener('click', function () {
@@ -2437,6 +2626,11 @@
       b.addEventListener('click', function () { onTab(b.dataset.tab, b); });
     });
 
+    if ($('logFacSelect')) $('logFacSelect').addEventListener('change', function () {
+      var fm = $('logForm');
+      fm.dataset.id = this.value;
+      syncLogTime(this.value, fm.date.value, fm);
+    });
     $('logForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var form = e.target;
@@ -2444,6 +2638,7 @@
       $('dlgLog').close();
       toast('練習を記録しました');
       if (!$('detail').hidden) openDetail($('detail').dataset.id, $('detail').dataset.date, { refresh: true });
+      if (!$('me').hidden) openMe();
       render();
     });
     $('reportForm').addEventListener('submit', function (e) {

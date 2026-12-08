@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=11580e31">
+<link rel="stylesheet" href="css/app.css?v=a370ec7c">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -39,6 +39,7 @@
   <symbol id="i-gym-f" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M3.3 19.2v-7.9C3.3 7.9 7.2 5 12 5s8.7 2.9 8.7 6.3v7.9zM9.9 19.2v-4.1a.6.6 0 0 1 .6-.6h3a.6.6 0 0 1 .6.6v4.1z"/><rect x="2" y="19.2" width="20" height="1.9" rx=".95" fill="currentColor"/></symbol>
   <symbol id="i-map-f" viewBox="0 0 24 24"><path fill="currentColor" d="M3.2 6.4L8.1 4.5v14.3l-4.9 1.9z"/><path fill="currentColor" fill-opacity=".5" d="M9.5 4.5l5 1.9v14.3l-5-1.9z"/><path fill="currentColor" d="M15.9 6.4l4.9-1.9v14.3l-4.9 1.9z"/></symbol>
   <symbol id="i-book-f" viewBox="0 0 24 24"><path fill="currentColor" d="M6.6 3.6H8v17.2H6.6a1.9 1.9 0 0 1-1.9-1.9V5.5a1.9 1.9 0 0 1 1.9-1.9z"/><path fill="currentColor" fill-rule="evenodd" d="M9.3 3.6h8.2c.9 0 1.6.7 1.6 1.6v14c0 .9-.7 1.6-1.6 1.6H9.3zM11.6 7.6h5V9h-5zm0 3.3h5v1.4h-5z"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -57,6 +58,7 @@
     <div class="search">
       <svg class="search-icon" aria-hidden="true"><use href="#i-search"/></svg>
       <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="施設名・市・駅名で探す" aria-label="施設名・市・駅名で探す">
+      <button class="search-clear" id="qClear" type="button" hidden aria-label="検索の文字を消す"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
 
     <div class="tabs" role="tablist" aria-label="探し方">
@@ -95,6 +97,7 @@
         <select id="sort"></select>
       </label>
     </div>
+    <div class="active-filters" id="activeFilters" aria-label="絞り込み中の条件" hidden></div>
     <div class="list" id="list"></div>
     <footer class="foot" id="foot"></footer>
     <button class="to-map" id="toMap" type="button"><svg aria-hidden="true"><use href="#i-map"/></svg><span>地図</span></button>
@@ -105,6 +108,9 @@
     <div class="map-tools">
       <button class="map-btn" id="locate" type="button" aria-label="現在地から近い順にする">
         <svg aria-hidden="true"><use href="#i-locate"/></svg><span>現在地</span>
+      </button>
+      <button class="map-btn map-btn-sub" id="fitMap" type="button" aria-label="地図を全体の範囲に戻す">
+        <svg aria-hidden="true"><use href="#i-fit"/></svg><span>全体</span>
       </button>
     </div>
     <div class="map-note" id="mapNote" hidden></div>
@@ -151,7 +157,7 @@
     </fieldset>
     <div class="dlg-actions">
       <button type="button" class="btn ghost" id="clearFilters">すべて解除</button>
-      <button type="submit" class="btn primary" value="apply">この条件で探す</button>
+      <button type="submit" class="btn primary" id="applyFiltersBtn" value="apply">この条件で探す</button>
     </div>
   </form>
 </dialog>
@@ -172,6 +178,7 @@
       <button class="icon-only" type="button" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
     </div>
     <p class="dlg-fac" id="logFacility"></p>
+    <label class="field" id="logFacField" hidden>施設<select id="logFacSelect"></select></label>
     <div class="row2">
       <label class="field">日付<input type="date" name="date" required></label>
       <label class="field">開始<input type="time" name="start" step="300"></label>
@@ -246,6 +253,6 @@
 <script src="js/schedule.js?v=f47092c2"></script>
 <script src="js/store.js?v=c7843615"></script>
 <script src="js/routes.js?v=d25251a3"></script>
-<script src="js/app.js?v=2faea67e"></script>
+<script src="js/app.js?v=7969bce8"></script>
 </body>
 </html>
